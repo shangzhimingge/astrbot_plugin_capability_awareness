@@ -51,18 +51,14 @@
   "max_description_chars": {
     "type": "int",
     "description": "单条说明的最大字符数",
-    "default": 160,
-    "slider": {
-      "min": 32,
-      "max": 400,
-      "step": 1
-    }
+    "default": 0,
+    "hint": "0 表示不限，能力公开管理页可留空。填写 32～400 可限制显示长度。"
   },
   "public_entries": {
     "type": "list",
     "description": "发现条目的公开范围",
     "default": [],
-    "hint": "支持完整 ID。plugin:*、tool:*:*、command:*:* 自动公开已启用插件的对应条目。指定插件时使用 tool:插件注册名:* 或 command:插件注册名:*。会话权限仍逐项检查。"
+    "hint": "支持完整 ID。plugin:*、tool:*:*、command:*:* 自动公开已启用插件的对应条目。指定插件时使用 tool:插件注册名:* 或 command:插件注册名:*。会话权限仍逐项检查。 exclude:插件注册名 可禁止该插件的条目对普通用户公开。"
   },
   "reviewed_descriptions": {
     "type": "template_list",

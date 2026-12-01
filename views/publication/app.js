@@ -2,8 +2,10 @@ import {
   automaticRules,
   canEdit,
   choice,
+  isExcluded,
   setAutomatic,
   setChoices,
+  setExcluded,
 } from "./rules.js";
 
 const bridge = window.AstrBotPluginView;
@@ -34,7 +36,9 @@ function draftChanges() {
     const input = form.elements.namedItem(key);
     if (!input) continue;
     let value = input.type === "checkbox" ? input.checked : input.valueAsNumber;
-    if (key === "max_capabilities" && input.value === "") value = null;
+    if (input.value === "" && (key === "max_capabilities" || key === "max_description_chars")) {
+      value = null;
+    }
     if (value !== original) patch[key] = value;
   }
   const selected = [...rules].sort();
@@ -51,10 +55,14 @@ function updateSave() {
 
 function filteredPlugins() {
   const keyword = search.value.trim().toLocaleLowerCase();
+  const group = statusFilter.value;
   return snapshot.plugins.filter(plugin => {
     const matches = [plugin.label, plugin.name].some(value => value.toLocaleLowerCase().includes(keyword));
-    return matches && (statusFilter.value === "all" || plugin.active === (statusFilter.value === "active"));
-  });
+    if (!matches) return false;
+    if (group === "all") return true;
+    if (group === "excluded") return isExcluded(rules, plugin);
+    return plugin.active === (group === "active");
+  }).sort((first, second) => Number(isExcluded(rules, first)) - Number(isExcluded(rules, second)));
 }
 
 function makeCell(row, classes = "") {
@@ -63,28 +71,40 @@ function makeCell(row, classes = "") {
   return cell;
 }
 
-function makeChoice(row, plugin, index, kind, label) {
+function makeChoice(row, plugin, kind, label) {
   const cell = makeCell(row, "choices");
+  if (kind === "plugin" && plugin.intro_fixed && !isExcluded(rules, plugin)) {
+    cell.textContent = "内置";
+    cell.title = "本插件的简介由目录内置";
+    return;
+  }
   const input = document.createElement("input");
   input.type = "checkbox";
-  input.id = "choice-" + index + "-" + kind;
+  input.id = "choice-" + plugin.name + "-" + kind;
   input.dataset.kind = kind;
   input.dataset.plugin = plugin.name;
-  input.setAttribute("aria-label", plugin.label + " · 公开" + label);
-  const selection = choice(rules, kind, plugin);
-  input.checked = selection === "all";
-  input.indeterminate = selection === "partial";
-  input.disabled = busy || !canEdit(kind, plugin);
-  if (kind === "plugin" && plugin.intro_fixed) input.title = "本插件的简介由目录内置";
-  if (kind === "plugin" && plugin.intro_restricted) input.title = "管理类简介仅供管理员查看";
-  if (selection === "partial") input.title = "已公开部分条目";
+  input.setAttribute("aria-label", plugin.label + " · " + label);
+  if (kind === "exclude") {
+    input.checked = isExcluded(rules, plugin);
+    input.disabled = busy;
+  } else {
+    const selection = choice(rules, kind, plugin);
+    input.checked = selection === "all";
+    input.indeterminate = selection === "partial";
+    input.disabled = busy || !canEdit(rules, kind, plugin);
+    if (isExcluded(rules, plugin)) input.title = "此插件已设为不公开";
+    else if (kind === "plugin" && plugin.intro_restricted) input.title = "管理类简介仅供管理员查看";
+    else if (selection === "partial") input.title = "已公开部分条目";
+  }
   cell.append(input);
 }
 
 function renderTable(restoreFocus = "") {
   if (!snapshot) return;
   const visible = filteredPlugins();
-  const allPicked = snapshot.plugins.filter(plugin => choice(rules, "plugin", plugin) === "all").length;
+  const allPicked = snapshot.plugins.filter(plugin =>
+    canEdit(rules, "plugin", plugin) && choice(rules, "plugin", plugin) === "all"
+  ).length;
   const autoCount = kinds.filter(kind => rules.has(automaticRules[kind])).length;
   automaticAll.checked = autoCount === kinds.length;
   automaticAll.indeterminate = autoCount > 0 && autoCount < kinds.length;
@@ -94,7 +114,7 @@ function renderTable(restoreFocus = "") {
     automatic.checked = rules.has(automaticRules[kind]);
     automatic.disabled = busy;
 
-    const editable = visible.filter(plugin => canEdit(kind, plugin));
+    const editable = visible.filter(plugin => canEdit(rules, kind, plugin));
     const selections = editable.map(plugin => choice(rules, kind, plugin));
     const select = byId("select-" + kind);
     select.checked = selections.length > 0 && selections.every(value => value === "all");
@@ -108,7 +128,7 @@ function renderTable(restoreFocus = "") {
   empty.textContent = snapshot.plugins.length ? "没有符合当前筛选条件的插件。" : "暂未读取到已安装的插件。";
 
   const rows = document.createDocumentFragment();
-  for (const [index, plugin] of visible.entries()) {
+  for (const plugin of visible) {
     const row = document.createElement("tr");
     const nameCell = makeCell(row, "plugin-name");
     nameCell.textContent = plugin.label;
@@ -120,9 +140,10 @@ function renderTable(restoreFocus = "") {
     state.className = "state " + (plugin.active ? "on" : "off");
     state.textContent = plugin.active ? "已启用" : "已停用";
     makeCell(row).append(state);
-    makeChoice(row, plugin, index, "plugin", "简介");
-    makeChoice(row, plugin, index, "tool", "工具");
-    makeChoice(row, plugin, index, "command", "命令");
+    makeChoice(row, plugin, "plugin", "公开简介");
+    makeChoice(row, plugin, "tool", "公开工具");
+    makeChoice(row, plugin, "command", "公开命令");
+    makeChoice(row, plugin, "exclude", "不公开");
     rows.append(row);
   }
   table.replaceChildren(rows);
@@ -195,14 +216,14 @@ search.addEventListener("input", () => renderTable());
 statusFilter.addEventListener("change", () => renderTable());
 form.addEventListener("input", updateSave);
 automaticAll.addEventListener("change", () => {
-  for (const kind of kinds) setAutomatic(rules, kind, snapshot.plugins, automaticAll.checked);
+  for (const kind of kinds) setAutomatic(rules, kind, automaticAll.checked);
   renderTable();
   updateSave();
 });
 for (const kind of kinds) {
   const automatic = byId("automatic-" + kind);
   automatic.addEventListener("change", () => {
-    setAutomatic(rules, kind, snapshot.plugins, automatic.checked);
+    setAutomatic(rules, kind, automatic.checked);
     renderTable();
     updateSave();
   });
@@ -217,7 +238,8 @@ table.addEventListener("change", event => {
   const input = event.target;
   const plugin = snapshot.plugins.find(row => row.name === input.dataset.plugin);
   if (!plugin) return;
-  setChoices(rules, input.dataset.kind, snapshot.plugins, [plugin], input.checked);
+  if (input.dataset.kind === "exclude") setExcluded(rules, plugin, input.checked);
+  else setChoices(rules, input.dataset.kind, snapshot.plugins, [plugin], input.checked);
   renderTable(input.id);
   updateSave();
 });

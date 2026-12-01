@@ -13,9 +13,11 @@ BOOLEAN_SETTINGS = (
 )
 NUMERIC_SETTINGS = {
     "cache_ttl_seconds": (300, 0, 3600),
-    "max_description_chars": (160, 32, 400),
 }
-MAX_QUERY_LIMIT = 100
+OPTIONAL_LIMITS = {
+    "max_capabilities": (1, 100),
+    "max_description_chars": (32, 400),
+}
 
 
 def bounded_int(value, default, low, high):
@@ -62,11 +64,14 @@ class Settings:
     include_disabled_plugins: bool = False
     cache_ttl_seconds: int = 300
     max_capabilities: int | None = None
-    max_description_chars: int = 160
+    max_description_chars: int | None = None
     public_entries: frozenset[str] = frozenset()
     reviewed_descriptions: tuple[tuple[str, str], ...] = ()
     manual_capabilities: tuple[Manual, ...] = ()
     debug: bool = False
+
+    def excludes(self, plugin_name: str) -> bool:
+        return f"exclude:{plugin_name}" in self.public_entries
 
     def publishes(self, entry_id: str) -> bool:
         scope, _, _ = entry_id.rpartition(":")
@@ -89,7 +94,12 @@ class Settings:
         numbers = {
             name: bounded_int(raw.get(name), *bounds) for name, bounds in NUMERIC_SETTINGS.items()
         }
-        max_chars = numbers["max_description_chars"]
+        limits = {
+            name: bounded_int(value, None, *bounds)
+            if type(value := raw.get(name)) in (int, float) and value > 0 else None
+            for name, bounds in OPTIONAL_LIMITS.items()
+        }
+        max_chars = limits["max_description_chars"]
         manual = {}
         source = raw.get("manual_capabilities")
         for item in source[:512] if isinstance(source, (list, tuple)) else ():
@@ -106,7 +116,7 @@ class Settings:
         return cls(
             **flags,
             **numbers,
-            max_capabilities=bounded_int(raw.get("max_capabilities"), None, 0, MAX_QUERY_LIMIT) or None,
+            **limits,
             public_entries=frozenset(item for item in strings(raw.get("public_entries")) if len(item) <= 210),
             reviewed_descriptions=tuple(reviews),
             manual_capabilities=tuple(manual.values()),

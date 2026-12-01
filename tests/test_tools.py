@@ -180,6 +180,48 @@ class PluginTests(unittest.TestCase):
         self.assertEqual((await self.details("查未来"))["status"], "not_found")
 
     @run_without_io
+    async def test_exclusion_overrides_automatic_exact_and_manual_publication(self):
+        self.config["public_entries"] = [
+            "plugin:*", "tool:*:*", "command:*:*",
+            f"tool:{self.drawing.name}:{self.draw.name}", f"exclude:{self.drawing.name}",
+        ]
+        self.handlers.append(handler(self.drawing, CommandFilter("画图指令")))
+        self.init()
+        await self.observe()
+        visible = await self.list()
+        self.assertIn(f"plugin:{self.course.name}", {row["id"] for row in visible["results"]})
+        for name in (self.drawing.name, self.draw.name, "画图指令", "manual:drawing"):
+            self.assertEqual((await self.details(name))["status"], "not_found")
+            operator = Event(admin=True)
+            await self.observe(event=operator)
+            self.assertEqual((await self.details(name, event=operator))["status"], "ok")
+
+        self.config["public_entries"].remove(f"exclude:{self.drawing.name}")
+        self.init()
+        await self.observe()
+        self.assertEqual((await self.details(self.draw.name))["status"], "ok")
+
+    @run_without_io
+    async def test_description_limit_can_be_removed_without_bypassing_review(self):
+        long_text = "课程表记录和学习安排。" * 90
+        self.course.desc = long_text
+        self.config["reviewed_descriptions"] = [{
+            "id": f"plugin:{self.course.name}", "description": long_text,
+        }]
+        manual = self.config["manual_capabilities"][1]
+        manual["description"] = long_text
+        for limit, expected in [(160, long_text[:160]), (0, long_text), (None, long_text)]:
+            self.config["max_description_chars"] = limit
+            self.init()
+            for name in (self.course.name, "manual:memory"):
+                result = await self.details(name)
+                self.assertEqual(result["capability"]["description"], expected)
+
+        self.course.desc += "https://private.internal"
+        result = await self.details(self.course.name)
+        self.assertEqual(result["capability"]["description"], "已登记的 AstrBot 插件。")
+
+    @run_without_io
     async def test_default_query_has_no_cap_but_configured_and_requested_limits_apply(self):
         self.config["public_entries"] = ["plugin:*"]
         self.context.stars.extend(star(f"plugin_unlimited_{i}") for i in range(120))

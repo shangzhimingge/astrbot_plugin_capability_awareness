@@ -55,6 +55,7 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(plugins[PLUGIN_NAME]["intro_fixed"])
         self.assertFalse(data["settings"]["discover_commands"])
         self.assertIsNone(data["settings"]["max_capabilities"])
+        self.assertIsNone(data["settings"]["max_description_chars"])
         self.assertIn("plugin:*", data["settings"]["public_entries"])
         self.assertNotIn("manual_capabilities", data["settings"])
         self.assertNotIn("private-example", json.dumps(data))
@@ -96,6 +97,8 @@ class DashboardTests(unittest.TestCase):
             {"max_description_chars": True},
             {"discover_plugins": 1},
             {"public_entries": ["tool:*"]},
+            {"public_entries": ["exclude:*"]},
+            {"public_entries": ["exclude:../name"]},
             {"public_entries": ["tool:*:read_course"]},
             {"max_capabilities": -1},
             {"max_capabilities": " "},
@@ -120,6 +123,21 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(self.plugin.settings.max_capabilities)
         self.assertEqual(self.config["max_capabilities"], 0)
         self.assertEqual(set(latest["settings"]["public_entries"]), {"plugin:*", "tool:*:*", "command:*:*"})
+
+    @run_without_io
+    async def test_dashboard_saves_exclusion_and_unlimited_description(self):
+        self.config["max_description_chars"] = 160
+        data = await self.snapshot()
+        self.assertEqual(data["settings"]["max_description_chars"], 160)
+        code, saved = await self.save(data["revision"], {
+            "max_description_chars": None,
+            "public_entries": ["plugin:*", f"exclude:{self.course.name}"],
+        })
+        self.assertEqual(code, 200)
+        self.assertIsNone(saved["settings"]["max_description_chars"])
+        self.assertEqual(self.config["max_description_chars"], 0)
+        self.assertTrue(self.plugin.settings.excludes(self.course.name))
+        self.assertIn(f"exclude:{self.course.name}", (await self.snapshot())["settings"]["public_entries"])
 
     @run_without_io
     async def test_failed_save_rolls_back_and_existing_unknown_rules_remain(self):

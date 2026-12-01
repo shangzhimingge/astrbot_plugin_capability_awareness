@@ -67,7 +67,7 @@ input[type="search"] { width: min(230px, 100%); }
 .automatic-choices { display: flex; flex-wrap: wrap; column-gap: 20px; row-gap: 8px; margin-top: 8px; }
 .options p { font-size: .85rem; margin-top: 5px; }
 .table-wrap { overflow: auto; max-height: min(62vh, 660px); border-block: 1px solid var(--line); }
-table { width: 100%; min-width: 505px; border-collapse: separate; border-spacing: 0; text-align: left; }
+table { width: 100%; min-width: 580px; border-collapse: separate; border-spacing: 0; text-align: left; }
 thead { position: sticky; top: 0; z-index: 1; background: var(--soft); }
 th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child { padding-left: 20px; }

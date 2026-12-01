@@ -4,11 +4,12 @@ import hashlib
 import json
 from collections.abc import Mapping
 
-from .config import BOOLEAN_SETTINGS, MAX_QUERY_LIMIT, NUMERIC_SETTINGS, PLUGIN_NAME, Settings
+from .config import BOOLEAN_SETTINGS, NUMERIC_SETTINGS, OPTIONAL_LIMITS, PLUGIN_NAME, Settings
 from .sanitizer import command_path, identifier, is_management, reviewed_text
 
 MAX_PUBLIC_RULES = 2048
-_EDITABLE_KEYS = frozenset((*BOOLEAN_SETTINGS, *NUMERIC_SETTINGS, "max_capabilities", "public_entries"))
+_EDITABLE_SETTINGS = (*BOOLEAN_SETTINGS, *NUMERIC_SETTINGS, *OPTIONAL_LIMITS)
+_EDITABLE_KEYS = frozenset((*_EDITABLE_SETTINGS, "public_entries"))
 _MISSING = object()
 
 
@@ -24,6 +25,8 @@ def valid_public_rule(value):
     kind, sep, tail = value.partition(":")
     if not sep:
         return False
+    if kind == "exclude":
+        return bool(identifier(tail))
     if kind == "plugin":
         return tail == "*" or bool(identifier(tail))
     source, sep, name = tail.partition(":")
@@ -41,8 +44,7 @@ def valid_public_rule(value):
 def editable_settings(config):
     settings = Settings.read(config)
     return {
-        **{key: getattr(settings, key) for key in (*BOOLEAN_SETTINGS, *NUMERIC_SETTINGS)},
-        "max_capabilities": settings.max_capabilities,
+        **{key: getattr(settings, key) for key in _EDITABLE_SETTINGS},
         "public_entries": sorted(rule for rule in settings.public_entries if valid_public_rule(rule)),
     }
 
@@ -67,14 +69,13 @@ def validate_patch(payload):
                 or not all(valid_public_rule(item) for item in value)
             ):
                 raise DashboardError("公开规则无效，最多支持 2048 条。")
-        elif key == "max_capabilities":
-            if value is not None and (type(value) is not int or not 1 <= value <= MAX_QUERY_LIMIT):
-                raise DashboardError(f"单次查询条数请留空或填写 1～{MAX_QUERY_LIMIT} 的整数。")
+        elif key in OPTIONAL_LIMITS and value is None:
+            continue
         elif key in BOOLEAN_SETTINGS:
             if type(value) is not bool:
                 raise DashboardError("开关设置须为布尔值。")
         else:
-            _, minimum, maximum = NUMERIC_SETTINGS[key]
+            minimum, maximum = OPTIONAL_LIMITS[key] if key in OPTIONAL_LIMITS else NUMERIC_SETTINGS[key][1:]
             if type(value) is not int or not minimum <= value <= maximum:
                 raise DashboardError(f"数值设置须为 {minimum}～{maximum} 之间的整数。")
     return changes
@@ -127,8 +128,9 @@ def update_dashboard_config(config, payload):
     patch = {key: value for key, value in patch.items() if value != current[key]}
     if not patch:
         return
-    if "max_capabilities" in patch and patch["max_capabilities"] is None:
-        patch["max_capabilities"] = 0
+    for key in OPTIONAL_LIMITS:
+        if key in patch and patch[key] is None:
+            patch[key] = 0
     previous = {key: config.get(key, _MISSING) for key in patch}
     try:
         # The official settings form uses the same merge-and-save method.

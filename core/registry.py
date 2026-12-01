@@ -49,7 +49,10 @@ class Entry:
 def visible(entry, access, settings, detail=False):
     restricted = entry.permission != "member" or is_management(entry.name)
     if not access.operator:
-        return entry.public and not restricted and entry.status == "available"
+        return (
+            entry.public and not settings.excludes(entry.source)
+            and not restricted and entry.status == "available"
+        )
     if restricted and settings.hide_admin_only:
         return False
     return entry.status == "available" or detail or settings.include_disabled_plugins

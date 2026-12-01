@@ -4,8 +4,20 @@ export const automaticRules = {
   command: "command:*:*",
 };
 
-export function canEdit(kind, plugin) {
-  return kind !== "plugin" || (!plugin.intro_fixed && !plugin.intro_restricted);
+export function isExcluded(rules, plugin) {
+  return rules.has("exclude:" + plugin.name);
+}
+
+export function setExcluded(rules, plugin, excluded) {
+  const rule = "exclude:" + plugin.name;
+  if (excluded) rules.add(rule);
+  else rules.delete(rule);
+}
+
+export function canEdit(rules, kind, plugin) {
+  return !isExcluded(rules, plugin) && (
+    kind !== "plugin" || (!plugin.intro_fixed && !plugin.intro_restricted)
+  );
 }
 
 function scope(kind, plugin) {
@@ -17,7 +29,7 @@ function groupRule(kind, plugin) {
 }
 
 export function choice(rules, kind, plugin) {
-  if (kind === "plugin" && plugin.intro_restricted) return "none";
+  if (isExcluded(rules, plugin) || (kind === "plugin" && plugin.intro_restricted)) return "none";
   if (
     (kind === "plugin" && plugin.intro_fixed) ||
     (plugin.active && rules.has(automaticRules[kind])) ||
@@ -33,20 +45,26 @@ export function choice(rules, kind, plugin) {
   return "none";
 }
 
-export function setAutomatic(rules, kind, plugins, checked) {
-  const rule = automaticRules[kind];
+export function setAutomatic(rules, kind, checked) {
   if (checked) {
-    rules.add(rule);
-  } else if (rules.delete(rule)) {
-    for (const plugin of plugins) {
-      if (plugin.active && canEdit(kind, plugin)) rules.add(groupRule(kind, plugin));
+    rules.add(automaticRules[kind]);
+  } else {
+    for (const rule of rules) {
+      if (rule.startsWith(kind + ":")) rules.delete(rule);
     }
   }
 }
 
+function materializeAutomatic(rules, kind, plugins) {
+  if (!rules.delete(automaticRules[kind])) return;
+  for (const plugin of plugins) {
+    if (plugin.active && canEdit(rules, kind, plugin)) rules.add(groupRule(kind, plugin));
+  }
+}
+
 export function setChoices(rules, kind, plugins, selection, checked) {
-  const editable = selection.filter(plugin => canEdit(kind, plugin));
-  if (!checked && editable.some(plugin => plugin.active)) setAutomatic(rules, kind, plugins, false);
+  const editable = selection.filter(plugin => canEdit(rules, kind, plugin));
+  if (!checked && editable.some(plugin => plugin.active)) materializeAutomatic(rules, kind, plugins);
 
   for (const plugin of editable) {
     if (checked) {

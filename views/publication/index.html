@@ -30,10 +30,11 @@
           </div>
           <div class="filters">
             <input id="search" type="search" placeholder="搜索插件名称或 ID" aria-label="搜索插件名称或 ID" autocomplete="off">
-            <select id="status-filter" aria-label="筛选插件状态">
+            <select id="status-filter" aria-label="筛选插件状态或公开分组">
               <option value="all">全部状态</option>
               <option value="active">已启用</option>
               <option value="inactive">已停用</option>
+              <option value="excluded">不公开</option>
             </select>
           </div>
         </div>
@@ -47,7 +48,7 @@
               <label><input id="automatic-command" type="checkbox"> 命令</label>
             </div>
           </fieldset>
-          <p>表头可全选当前筛选结果。Bot 回答时仍检查会话权限和可用状态。</p>
+          <p>关闭某类自动公开会清空该列勾选。设为不公开的插件会置后，自动公开和全选都会跳过它。</p>
         </div>
         <div class="table-wrap" role="region" aria-label="已安装插件公开范围" tabindex="0">
           <table>
@@ -58,6 +59,7 @@
                 <th scope="col"><label><input id="select-plugin" type="checkbox" aria-label="全选当前列表的简介" title="全选当前列表的简介"> 简介</label></th>
                 <th scope="col"><label><input id="select-tool" type="checkbox" aria-label="全选当前列表的工具" title="全选当前列表的工具"> 工具</label></th>
                 <th scope="col"><label><input id="select-command" type="checkbox" aria-label="全选当前列表的命令" title="全选当前列表的命令"> 命令</label></th>
+                <th scope="col">不公开</th>
               </tr>
             </thead>
             <tbody id="plugins"></tbody>
@@ -80,7 +82,7 @@
           <label><input type="checkbox" name="debug"> 记录调试信息</label>
           <label class="numeric">说明缓存秒数 <input type="number" name="cache_ttl_seconds" min="0" max="3600" step="1" required></label>
           <label class="numeric">单次查询条数 <input type="number" name="max_capabilities" min="1" max="100" step="1" placeholder="不限"></label>
-          <label class="numeric">单条说明最大字符数 <input type="number" name="max_description_chars" min="32" max="400" step="1" required></label>
+          <label class="numeric">单条说明最大字符数 <input type="number" name="max_description_chars" min="32" max="400" step="1" placeholder="不限"></label>
         </div>
       </details>
     </form>
