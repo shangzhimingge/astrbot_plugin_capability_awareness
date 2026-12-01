@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 
-from .config import bounded_int
 from .sanitizer import is_management
 
 
@@ -56,10 +55,13 @@ def visible(entry, access, settings, detail=False):
     return entry.status == "available" or detail or settings.include_disabled_plugins
 
 
-def search(entries, settings, category="", keyword="", limit=20):
+def search(entries, settings, category="", keyword="", limit=None):
     category = category.strip().casefold()[:96] if type(category) is str else ""
     keyword = keyword.strip().casefold()[:120] if type(keyword) is str else ""
-    limit = bounded_int(limit, settings.max_capabilities, 1, settings.max_capabilities)
+    cap = settings.max_capabilities
+    if type(limit) in (int, float) and 1 <= limit < float("inf"):
+        requested = int(limit)
+        cap = requested if cap is None else min(cap, requested)
     matches = [
         item for item in entries
         if (not category or category == item.category.casefold())
@@ -71,4 +73,4 @@ def search(entries, settings, category="", keyword="", limit=20):
         )
     ]
     matches.sort(key=lambda item: (item.kind != "manual", item.status != "available", item.id.casefold()))
-    return matches[:limit], len(matches)
+    return matches[:cap], len(matches)

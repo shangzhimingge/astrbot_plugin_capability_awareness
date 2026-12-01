@@ -120,8 +120,8 @@ class PluginTests(unittest.TestCase):
         self.config["public_entries"] = [
             "tool:astrbot_plugin_omnidraw:*",
             "command:astrbot_plugin_course:*",
-            "tool:*",
-            "command:*",
+            "tool:invalid*:*",
+            "command:invalid*:*",
         ]
         self.config["manual_capabilities"] = []
         other = tool("search_memory", self.memory)
@@ -151,6 +151,50 @@ class PluginTests(unittest.TestCase):
         self.assertEqual((await self.details("generate_image"))["status"], "not_found")
         self.prefs.disabled[self.event.unified_msg_origin] = [self.course.name]
         self.assertEqual((await self.details("课表 周课表"))["status"], "not_found")
+
+    @run_without_io
+    async def test_automatic_tool_and_command_rules_respect_live_permission_checks(self):
+        self.config["public_entries"] = ["tool:*:*", "command:*:*"]
+        self.config["manual_capabilities"] = []
+        self.init()
+        await self.observe()
+
+        future = star("astrbot_plugin_future")
+        future.activated = False
+        future_tool = tool("future_search", future)
+        self.context.stars.append(future)
+        self.context.tools.append(future_tool)
+        self.request.func_tool.tools.append(future_tool)
+        self.handlers.append(handler(future, CommandFilter("查未来")))
+
+        self.assertEqual((await self.details(future_tool.name))["status"], "not_found")
+        self.assertEqual((await self.details("查未来"))["status"], "not_found")
+        self.assertEqual((await self.details(self.admin_tool.name))["status"], "not_found")
+
+        future.activated = True
+        self.assertEqual((await self.details(future_tool.name))["status"], "ok")
+        self.assertEqual((await self.details("查未来"))["status"], "ok")
+        self.assertEqual((await self.details(future.name))["status"], "not_found")
+        self.prefs.disabled[self.event.unified_msg_origin] = [future.name]
+        self.assertEqual((await self.details(future_tool.name))["status"], "not_found")
+        self.assertEqual((await self.details("查未来"))["status"], "not_found")
+
+    @run_without_io
+    async def test_default_query_has_no_cap_but_configured_and_requested_limits_apply(self):
+        self.config["public_entries"] = ["plugin:*"]
+        self.context.stars.extend(star(f"plugin_unlimited_{i}") for i in range(120))
+        self.init()
+        result = await self.list()
+        self.assertGreater(result["total"], 100)
+        self.assertEqual(len(result["results"]), result["total"])
+        self.assertFalse(result["truncated"])
+        self.assertEqual(len((await self.list(limit=5))["results"]), 5)
+
+        self.config["max_capabilities"] = 20
+        self.init()
+        self.assertEqual(len((await self.list())["results"]), 20)
+        self.assertEqual(len((await self.list(limit=5))["results"]), 5)
+        self.assertEqual(len((await self.list(limit=99))["results"]), 20)
 
     @run_without_io
     async def test_plugin_disable_uninstall_and_registration_reload(self):
@@ -292,6 +336,7 @@ class PluginTests(unittest.TestCase):
         self.context.stars.extend([Broken(), None, *[star(f"plugin_{i}") for i in range(3500)]])
         self.context.tools.append(Broken())
         self.handlers.append(object())
+        self.config["max_capabilities"] = 20
         self.init()
         admin = Event(admin=True)
         result = await self.list(event=admin, limit=999)

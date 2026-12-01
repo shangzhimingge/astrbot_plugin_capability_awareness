@@ -45,12 +45,8 @@
   "max_capabilities": {
     "type": "int",
     "description": "单次查询最多返回的能力数",
-    "default": 20,
-    "slider": {
-      "min": 1,
-      "max": 100,
-      "step": 1
-    }
+    "default": 0,
+    "hint": "0 表示不限。能力公开管理页留空即为不限，原先保存的正数继续作为上限。"
   },
   "max_description_chars": {
     "type": "int",
@@ -66,7 +62,7 @@
     "type": "list",
     "description": "发现条目的公开范围",
     "default": [],
-    "hint": "支持完整 ID。plugin:* 公开已启用的插件简介。command:插件注册名:* 或 tool:插件注册名:* 批量公开单个插件的命令或工具。会话权限仍逐项检查。"
+    "hint": "支持完整 ID。plugin:*、tool:*:*、command:*:* 自动公开已启用插件的对应条目。指定插件时使用 tool:插件注册名:* 或 command:插件注册名:*。会话权限仍逐项检查。"
   },
   "reviewed_descriptions": {
     "type": "template_list",

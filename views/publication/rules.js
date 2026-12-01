@@ -1,46 +1,63 @@
-export const automaticRule = "plugin:*";
+export const automaticRules = {
+  plugin: "plugin:*",
+  tool: "tool:*:*",
+  command: "command:*:*",
+};
 
-export function canEditIntro(plugin) {
-  return !plugin.intro_fixed && !plugin.intro_restricted;
+export function canEdit(kind, plugin) {
+  return kind !== "plugin" || (!plugin.intro_fixed && !plugin.intro_restricted);
 }
 
-export function introSelected(rules, plugin) {
-  return !plugin.intro_restricted && (
-    plugin.intro_fixed || rules.has(automaticRule) || rules.has("plugin:" + plugin.name)
-  );
+function scope(kind, plugin) {
+  return kind + ":" + plugin.name + (kind === "plugin" ? "" : ":");
 }
 
-export function materializePluginRules(rules, plugins) {
-  if (!rules.delete(automaticRule)) return;
-  for (const plugin of plugins.filter(canEditIntro)) {
-    rules.add("plugin:" + plugin.name);
-  }
+function groupRule(kind, plugin) {
+  return scope(kind, plugin) + (kind === "plugin" ? "" : "*");
 }
 
-export function setIntroductions(rules, plugins, selectedPlugins, checked) {
-  const editable = selectedPlugins.filter(canEditIntro);
-  if (!editable.length || (checked && rules.has(automaticRule))) return;
-  if (!checked) materializePluginRules(rules, plugins);
-  for (const plugin of editable) {
-    const key = "plugin:" + plugin.name;
-    if (checked) rules.add(key);
-    else rules.delete(key);
-  }
-}
+export function choice(rules, kind, plugin) {
+  if (kind === "plugin" && plugin.intro_restricted) return "none";
+  if (
+    (kind === "plugin" && plugin.intro_fixed) ||
+    (plugin.active && rules.has(automaticRules[kind])) ||
+    rules.has(groupRule(kind, plugin))
+  ) return "all";
 
-export function groupSelection(rules, kind, name) {
-  const prefix = kind + ":" + name + ":";
-  if (rules.has(prefix + "*")) return "all";
-  return [...rules].some(rule => rule.startsWith(prefix)) ? "partial" : "none";
-}
-
-export function setGroup(rules, kind, name, checked) {
-  const prefix = kind + ":" + name + ":";
-  if (checked) {
-    rules.add(prefix + "*");
-  } else {
+  if (kind !== "plugin") {
+    const prefix = scope(kind, plugin);
     for (const rule of rules) {
-      if (rule.startsWith(prefix)) rules.delete(rule);
+      if (rule.startsWith(prefix)) return "partial";
+    }
+  }
+  return "none";
+}
+
+export function setAutomatic(rules, kind, plugins, checked) {
+  const rule = automaticRules[kind];
+  if (checked) {
+    rules.add(rule);
+  } else if (rules.delete(rule)) {
+    for (const plugin of plugins) {
+      if (plugin.active && canEdit(kind, plugin)) rules.add(groupRule(kind, plugin));
+    }
+  }
+}
+
+export function setChoices(rules, kind, plugins, selection, checked) {
+  const editable = selection.filter(plugin => canEdit(kind, plugin));
+  if (!checked && editable.some(plugin => plugin.active)) setAutomatic(rules, kind, plugins, false);
+
+  for (const plugin of editable) {
+    if (checked) {
+      if (!(plugin.active && rules.has(automaticRules[kind]))) rules.add(groupRule(kind, plugin));
+    } else if (kind === "plugin") {
+      rules.delete(groupRule(kind, plugin));
+    } else {
+      const prefix = scope(kind, plugin);
+      for (const rule of rules) {
+        if (rule.startsWith(prefix)) rules.delete(rule);
+      }
     }
   }
 }

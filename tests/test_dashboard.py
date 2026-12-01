@@ -54,6 +54,7 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(plugins[self.disabled.name]["active"])
         self.assertTrue(plugins[PLUGIN_NAME]["intro_fixed"])
         self.assertFalse(data["settings"]["discover_commands"])
+        self.assertIsNone(data["settings"]["max_capabilities"])
         self.assertIn("plugin:*", data["settings"]["public_entries"])
         self.assertNotIn("manual_capabilities", data["settings"])
         self.assertNotIn("private-example", json.dumps(data))
@@ -95,11 +96,30 @@ class DashboardTests(unittest.TestCase):
             {"max_description_chars": True},
             {"discover_plugins": 1},
             {"public_entries": ["tool:*"]},
+            {"public_entries": ["tool:*:read_course"]},
+            {"max_capabilities": -1},
+            {"max_capabilities": " "},
             {"public_entries": ["plugin:../../bad"]},
             {"public_entries": ["plugin:*"] * 2049},
         ):
             self.assertEqual((await self.save(fresh, invalid))[0], 400)
         self.assertEqual(self.config.writes, 0)
+
+    @run_without_io
+    async def test_save_new_global_rules_and_clear_an_existing_limit(self):
+        self.config["max_capabilities"] = 20
+        snapshot = await self.snapshot()
+        self.assertEqual(snapshot["settings"]["max_capabilities"], 20)
+
+        code, latest = await self.save(snapshot["revision"], {
+            "max_capabilities": None,
+            "public_entries": ["plugin:*", "tool:*:*", "command:*:*"],
+        })
+        self.assertEqual(code, 200)
+        self.assertIsNone(latest["settings"]["max_capabilities"])
+        self.assertIsNone(self.plugin.settings.max_capabilities)
+        self.assertEqual(self.config["max_capabilities"], 0)
+        self.assertEqual(set(latest["settings"]["public_entries"]), {"plugin:*", "tool:*:*", "command:*:*"})
 
     @run_without_io
     async def test_failed_save_rolls_back_and_existing_unknown_rules_remain(self):

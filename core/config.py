@@ -13,9 +13,9 @@ BOOLEAN_SETTINGS = (
 )
 NUMERIC_SETTINGS = {
     "cache_ttl_seconds": (300, 0, 3600),
-    "max_capabilities": (20, 1, 100),
     "max_description_chars": (160, 32, 400),
 }
+MAX_QUERY_LIMIT = 100
 
 
 def bounded_int(value, default, low, high):
@@ -61,7 +61,7 @@ class Settings:
     hide_admin_only: bool = True
     include_disabled_plugins: bool = False
     cache_ttl_seconds: int = 300
-    max_capabilities: int = 20
+    max_capabilities: int | None = None
     max_description_chars: int = 160
     public_entries: frozenset[str] = frozenset()
     reviewed_descriptions: tuple[tuple[str, str], ...] = ()
@@ -70,7 +70,12 @@ class Settings:
 
     def publishes(self, entry_id: str) -> bool:
         scope, _, _ = entry_id.rpartition(":")
-        return entry_id in self.public_entries or f"{scope}:*" in self.public_entries
+        kind, separator, _ = scope.partition(":")
+        return (
+            entry_id in self.public_entries
+            or f"{scope}:*" in self.public_entries
+            or (bool(separator) and f"{kind}:*:*" in self.public_entries)
+        )
 
     @classmethod
     def read(cls, raw):
@@ -101,6 +106,7 @@ class Settings:
         return cls(
             **flags,
             **numbers,
+            max_capabilities=bounded_int(raw.get("max_capabilities"), None, 0, MAX_QUERY_LIMIT) or None,
             public_entries=frozenset(item for item in strings(raw.get("public_entries")) if len(item) <= 210),
             reviewed_descriptions=tuple(reviews),
             manual_capabilities=tuple(manual.values()),

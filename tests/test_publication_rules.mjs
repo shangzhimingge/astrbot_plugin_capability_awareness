@@ -4,36 +4,50 @@ import test from "node:test";
 
 const source = await readFile(new URL("../views/publication/rules.js", import.meta.url), "utf8");
 const {
-  automaticRule, groupSelection, introSelected, materializePluginRules, setGroup, setIntroductions,
+  automaticRules, choice, setAutomatic, setChoices,
 } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 
 const course = { name: "course", active: true };
+const drawing = { name: "drawing", active: true };
 const disabled = { name: "disabled", active: false };
-const admin = { name: "admin", intro_restricted: true };
-const own = { name: "own", intro_fixed: true };
-const plugins = [course, disabled, admin, own];
+const admin = { name: "admin", active: true, intro_restricted: true };
+const own = { name: "own", active: true, intro_fixed: true };
+const plugins = [course, drawing, disabled, admin, own];
 
-test("unchecking one plugin replaces the wildcard with the other checked introductions", () => {
-  const rules = new Set([automaticRule, "command:course:查看"]);
-  assert.equal(introSelected(rules, course), true);
-  assert.equal(introSelected(rules, admin), false);
-  setIntroductions(rules, plugins, [course], false);
-  assert.deepEqual(rules, new Set(["plugin:disabled", "command:course:查看"]));
-  assert.equal(introSelected(rules, own), true);
+test("automatic rules select enabled plugins independently by category", () => {
+  const rules = new Set(Object.values(automaticRules));
+  for (const kind of Object.keys(automaticRules)) {
+    assert.equal(choice(rules, kind, course), "all");
+    assert.equal(choice(rules, kind, disabled), "none");
+    assert.equal(choice(rules, kind, {name: "future", active: true}), "all");
+  }
+  assert.equal(choice(rules, "plugin", admin), "none");
+  setAutomatic(rules, "command", plugins, false);
+  assert.equal(choice(rules, "command", course), "all");
+  assert.equal(choice(rules, "command", {name: "future", active: true}), "none");
+  assert.equal(choice(rules, "tool", {name: "future", active: true}), "all");
 });
 
-test("turning off future publication keeps the current selection and existing rules", () => {
-  const rules = new Set([automaticRule, "tool:other:search", "plugin:missing"]);
-  materializePluginRules(rules, plugins);
-  assert.deepEqual(rules, new Set(["plugin:course", "plugin:disabled", "plugin:missing", "tool:other:search"]));
+test("unchecking an enabled introduction keeps other enabled selections and exact rules", () => {
+  const rules = new Set([automaticRules.plugin, "plugin:disabled", "command:course:查看"]);
+  setChoices(rules, "plugin", plugins, [course], false);
+  assert.deepEqual(rules, new Set(["plugin:drawing", "plugin:disabled", "command:course:查看"]));
+  assert.equal(choice(rules, "plugin", own), "all");
 });
 
-test("individual legacy selections remain partial until the owner changes that group", () => {
-  const rules = new Set(["tool:course:lookup", "tool:another:lookup", "command:course:查看"]);
-  assert.equal(groupSelection(rules, "tool", "course"), "partial");
-  setGroup(rules, "tool", "course", true);
-  assert.equal(groupSelection(rules, "tool", "course"), "all");
-  setGroup(rules, "tool", "course", false);
-  assert.equal(groupSelection(rules, "tool", "course"), "none");
-  assert.deepEqual(rules, new Set(["tool:another:lookup", "command:course:查看"]));
+test("turning off automatic introductions does not preselect disabled or future plugins", () => {
+  const rules = new Set([automaticRules.plugin, "tool:other:search", "plugin:missing"]);
+  setAutomatic(rules, "plugin", plugins, false);
+  assert.deepEqual(rules, new Set(["plugin:course", "plugin:drawing", "plugin:missing", "tool:other:search"]));
+});
+
+test("column selection applies to filtered plugins and preserves other categories", () => {
+  const rules = new Set(["tool:course:lookup", "tool:drawing:lookup", "command:course:查看"]);
+  assert.equal(choice(rules, "tool", course), "partial");
+  setChoices(rules, "tool", plugins, [course], true);
+  assert.equal(choice(rules, "tool", course), "all");
+  assert.equal(choice(rules, "tool", drawing), "partial");
+  setChoices(rules, "tool", plugins, [course], false);
+  assert.equal(choice(rules, "tool", course), "none");
+  assert.deepEqual(rules, new Set(["tool:drawing:lookup", "command:course:查看"]));
 });

@@ -38,11 +38,16 @@
           </div>
         </div>
         <div class="options">
-          <label>
-            <input id="automatic" type="checkbox">
-            自动公开所有插件简介（含以后安装）
-          </label>
-          <p>按组勾选会覆盖该插件以后注册的工具或命令。Bot 回答时仍检查会话权限和可用状态。</p>
+          <fieldset class="automatic-options">
+            <legend>自动公开已启用插件（含以后安装）</legend>
+            <div class="automatic-choices">
+              <label><input id="automatic-all" type="checkbox"> 全部</label>
+              <label><input id="automatic-plugin" type="checkbox"> 简介</label>
+              <label><input id="automatic-tool" type="checkbox"> 工具</label>
+              <label><input id="automatic-command" type="checkbox"> 命令</label>
+            </div>
+          </fieldset>
+          <p>表头可全选当前筛选结果。Bot 回答时仍检查会话权限和可用状态。</p>
         </div>
         <div class="table-wrap" role="region" aria-label="已安装插件公开范围" tabindex="0">
           <table>
@@ -50,9 +55,9 @@
               <tr>
                 <th scope="col">插件</th>
                 <th scope="col">状态</th>
-                <th scope="col"><label><input id="select-visible" type="checkbox" aria-label="勾选当前列表的全部简介"> 简介</label></th>
-                <th scope="col">工具</th>
-                <th scope="col">命令</th>
+                <th scope="col"><label><input id="select-plugin" type="checkbox" aria-label="全选当前列表的简介" title="全选当前列表的简介"> 简介</label></th>
+                <th scope="col"><label><input id="select-tool" type="checkbox" aria-label="全选当前列表的工具" title="全选当前列表的工具"> 工具</label></th>
+                <th scope="col"><label><input id="select-command" type="checkbox" aria-label="全选当前列表的命令" title="全选当前列表的命令"> 命令</label></th>
               </tr>
             </thead>
             <tbody id="plugins"></tbody>
@@ -74,7 +79,7 @@
           <label><input type="checkbox" name="include_disabled_plugins"> 管理员私聊显示不可用条目</label>
           <label><input type="checkbox" name="debug"> 记录调试信息</label>
           <label class="numeric">说明缓存秒数 <input type="number" name="cache_ttl_seconds" min="0" max="3600" step="1" required></label>
-          <label class="numeric">单次查询条数 <input type="number" name="max_capabilities" min="1" max="100" step="1" required></label>
+          <label class="numeric">单次查询条数 <input type="number" name="max_capabilities" min="1" max="100" step="1" placeholder="不限"></label>
           <label class="numeric">单条说明最大字符数 <input type="number" name="max_description_chars" min="32" max="400" step="1" required></label>
         </div>
       </details>

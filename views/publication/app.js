@@ -1,11 +1,9 @@
 import {
-  automaticRule,
-  canEditIntro,
-  groupSelection,
-  introSelected,
-  materializePluginRules,
-  setGroup,
-  setIntroductions,
+  automaticRules,
+  canEdit,
+  choice,
+  setAutomatic,
+  setChoices,
 } from "./rules.js";
 
 const bridge = window.AstrBotPluginView;
@@ -14,8 +12,8 @@ const form = byId("configuration");
 const table = byId("plugins");
 const save = byId("save");
 const refresh = byId("refresh");
-const automatic = byId("automatic");
-const selectVisible = byId("select-visible");
+const kinds = Object.keys(automaticRules);
+const automaticAll = byId("automatic-all");
 const search = byId("search");
 const statusFilter = byId("status-filter");
 let snapshot = null;
@@ -35,7 +33,8 @@ function draftChanges() {
     if (key === "public_entries") continue;
     const input = form.elements.namedItem(key);
     if (!input) continue;
-    const value = input.type === "checkbox" ? input.checked : input.valueAsNumber;
+    let value = input.type === "checkbox" ? input.checked : input.valueAsNumber;
+    if (key === "max_capabilities" && input.value === "") value = null;
     if (value !== original) patch[key] = value;
   }
   const selected = [...rules].sort();
@@ -72,32 +71,36 @@ function makeChoice(row, plugin, index, kind, label) {
   input.dataset.kind = kind;
   input.dataset.plugin = plugin.name;
   input.setAttribute("aria-label", plugin.label + " · 公开" + label);
-  if (kind === "plugin") {
-    input.checked = introSelected(rules, plugin);
-    input.disabled = busy || !canEditIntro(plugin);
-    if (plugin.intro_fixed) input.title = "本插件的简介由目录内置";
-    if (plugin.intro_restricted) input.title = "管理类简介仅供管理员查看";
-  } else {
-    const selection = groupSelection(rules, kind, plugin.name);
-    input.checked = selection === "all";
-    input.indeterminate = selection === "partial";
-    input.disabled = busy;
-    if (selection === "partial") input.title = "已公开部分条目";
-  }
+  const selection = choice(rules, kind, plugin);
+  input.checked = selection === "all";
+  input.indeterminate = selection === "partial";
+  input.disabled = busy || !canEdit(kind, plugin);
+  if (kind === "plugin" && plugin.intro_fixed) input.title = "本插件的简介由目录内置";
+  if (kind === "plugin" && plugin.intro_restricted) input.title = "管理类简介仅供管理员查看";
+  if (selection === "partial") input.title = "已公开部分条目";
   cell.append(input);
 }
 
 function renderTable(restoreFocus = "") {
   if (!snapshot) return;
   const visible = filteredPlugins();
-  const editable = visible.filter(canEditIntro);
-  const allPicked = snapshot.plugins.filter(row => introSelected(rules, row)).length;
-  const picked = editable.filter(row => introSelected(rules, row)).length;
-  selectVisible.checked = editable.length > 0 && picked === editable.length;
-  selectVisible.indeterminate = picked > 0 && picked < editable.length;
-  selectVisible.disabled = busy || !editable.length;
-  automatic.checked = rules.has(automaticRule);
-  automatic.disabled = busy;
+  const allPicked = snapshot.plugins.filter(plugin => choice(rules, "plugin", plugin) === "all").length;
+  const autoCount = kinds.filter(kind => rules.has(automaticRules[kind])).length;
+  automaticAll.checked = autoCount === kinds.length;
+  automaticAll.indeterminate = autoCount > 0 && autoCount < kinds.length;
+  automaticAll.disabled = busy;
+  for (const kind of kinds) {
+    const automatic = byId("automatic-" + kind);
+    automatic.checked = rules.has(automaticRules[kind]);
+    automatic.disabled = busy;
+
+    const editable = visible.filter(plugin => canEdit(kind, plugin));
+    const selections = editable.map(plugin => choice(rules, kind, plugin));
+    const select = byId("select-" + kind);
+    select.checked = selections.length > 0 && selections.every(value => value === "all");
+    select.indeterminate = !select.checked && selections.some(value => value !== "none");
+    select.disabled = busy || !selections.length;
+  }
   byId("summary").textContent = "已发现 " + snapshot.plugins.length + " 个插件 · 已选 " + allPicked + " 个简介";
   byId("row-count").textContent = "显示 " + visible.length + " 个插件";
   const empty = byId("empty");
@@ -133,7 +136,7 @@ function applySnapshot(data) {
     const input = form.elements.namedItem(key);
     if (!input) continue;
     if (input.type === "checkbox") input.checked = value;
-    else input.value = value;
+    else input.value = value ?? "";
   }
   form.hidden = false;
   renderTable();
@@ -191,26 +194,30 @@ refresh.addEventListener("click", () => {
 search.addEventListener("input", () => renderTable());
 statusFilter.addEventListener("change", () => renderTable());
 form.addEventListener("input", updateSave);
-automatic.addEventListener("change", () => {
-  if (automatic.checked) rules.add(automaticRule);
-  else materializePluginRules(rules, snapshot.plugins);
+automaticAll.addEventListener("change", () => {
+  for (const kind of kinds) setAutomatic(rules, kind, snapshot.plugins, automaticAll.checked);
   renderTable();
   updateSave();
 });
-selectVisible.addEventListener("change", () => {
-  setIntroductions(rules, snapshot.plugins, filteredPlugins(), selectVisible.checked);
-  renderTable();
-  updateSave();
-});
+for (const kind of kinds) {
+  const automatic = byId("automatic-" + kind);
+  automatic.addEventListener("change", () => {
+    setAutomatic(rules, kind, snapshot.plugins, automatic.checked);
+    renderTable();
+    updateSave();
+  });
+  const select = byId("select-" + kind);
+  select.addEventListener("change", () => {
+    setChoices(rules, kind, snapshot.plugins, filteredPlugins(), select.checked);
+    renderTable();
+    updateSave();
+  });
+}
 table.addEventListener("change", event => {
   const input = event.target;
   const plugin = snapshot.plugins.find(row => row.name === input.dataset.plugin);
   if (!plugin) return;
-  if (input.dataset.kind === "plugin") {
-    setIntroductions(rules, snapshot.plugins, [plugin], input.checked);
-  } else {
-    setGroup(rules, input.dataset.kind, plugin.name, input.checked);
-  }
+  setChoices(rules, input.dataset.kind, snapshot.plugins, [plugin], input.checked);
   renderTable(input.id);
   updateSave();
 });

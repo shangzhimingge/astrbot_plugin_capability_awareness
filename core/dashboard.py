@@ -4,11 +4,11 @@ import hashlib
 import json
 from collections.abc import Mapping
 
-from .config import BOOLEAN_SETTINGS, NUMERIC_SETTINGS, PLUGIN_NAME, Settings
+from .config import BOOLEAN_SETTINGS, MAX_QUERY_LIMIT, NUMERIC_SETTINGS, PLUGIN_NAME, Settings
 from .sanitizer import command_path, identifier, is_management, reviewed_text
 
 MAX_PUBLIC_RULES = 2048
-_EDITABLE_KEYS = frozenset((*BOOLEAN_SETTINGS, *NUMERIC_SETTINGS, "public_entries"))
+_EDITABLE_KEYS = frozenset((*BOOLEAN_SETTINGS, *NUMERIC_SETTINGS, "max_capabilities", "public_entries"))
 _MISSING = object()
 
 
@@ -27,6 +27,8 @@ def valid_public_rule(value):
     if kind == "plugin":
         return tail == "*" or bool(identifier(tail))
     source, sep, name = tail.partition(":")
+    if sep and source == "*" and name == "*":
+        return kind in ("tool", "command")
     if not (sep and identifier(source)):
         return False
     if kind == "tool":
@@ -40,6 +42,7 @@ def editable_settings(config):
     settings = Settings.read(config)
     return {
         **{key: getattr(settings, key) for key in (*BOOLEAN_SETTINGS, *NUMERIC_SETTINGS)},
+        "max_capabilities": settings.max_capabilities,
         "public_entries": sorted(rule for rule in settings.public_entries if valid_public_rule(rule)),
     }
 
@@ -64,6 +67,9 @@ def validate_patch(payload):
                 or not all(valid_public_rule(item) for item in value)
             ):
                 raise DashboardError("公开规则无效，最多支持 2048 条。")
+        elif key == "max_capabilities":
+            if value is not None and (type(value) is not int or not 1 <= value <= MAX_QUERY_LIMIT):
+                raise DashboardError(f"单次查询条数请留空或填写 1～{MAX_QUERY_LIMIT} 的整数。")
         elif key in BOOLEAN_SETTINGS:
             if type(value) is not bool:
                 raise DashboardError("开关设置须为布尔值。")
@@ -121,6 +127,8 @@ def update_dashboard_config(config, payload):
     patch = {key: value for key, value in patch.items() if value != current[key]}
     if not patch:
         return
+    if "max_capabilities" in patch and patch["max_capabilities"] is None:
+        patch["max_capabilities"] = 0
     previous = {key: config.get(key, _MISSING) for key in patch}
     try:
         # The official settings form uses the same merge-and-save method.
