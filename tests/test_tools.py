@@ -115,6 +115,58 @@ class PluginTests(unittest.TestCase):
         self.assertEqual((await self.details("special_update"))["status"], "not_found")
 
     @run_without_io
+    async def test_bulk_plugin_scope_only_publishes_enabled_plugin_cards(self):
+        self.config["public_entries"] = ["plugin:*"]
+        self.config["manual_capabilities"] = []
+        self.handlers.append(handler(self.course, CommandFilter("课表")))
+        self.context.stars.append(star("astrbot_plugin_self_manager"))
+        self.memory.activated = False
+        self.init()
+        await self.observe()
+        result = await self.list()
+        self.assertEqual(
+            {row["id"] for row in result["results"]},
+            {f"plugin:{item.name}" for item in (self.own, self.course, self.drawing)},
+        )
+
+    @run_without_io
+    async def test_bulk_tool_and_command_scopes_preserve_permissions(self):
+        self.config["public_entries"] = [
+            "tool:astrbot_plugin_omnidraw:*",
+            "command:astrbot_plugin_course:*",
+            "tool:*",
+            "command:*",
+        ]
+        self.config["manual_capabilities"] = []
+        other = tool("search_memory", self.memory)
+        self.context.tools.append(other)
+        self.request.func_tool.tools.append(other)
+        leaf = CommandFilter("周课表")
+        root = CommandGroupFilter("课表", [leaf])
+        self.handlers.extend([
+            handler(self.course, root),
+            handler(self.course, leaf, sub=True),
+            handler(self.course, CommandFilter("添加"), PermissionTypeFilter(PermissionType.ADMIN)),
+            handler(self.memory, CommandFilter("回忆")),
+        ])
+        self.init()
+        await self.observe()
+        result = await self.list()
+        self.assertEqual(
+            {row["id"] for row in result["results"]},
+            {
+                f"plugin:{self.own.name}",
+                f"command:{self.course.name}:课表",
+                f"command:{self.course.name}:课表 周课表",
+                f"tool:{self.drawing.name}:generate_image",
+            },
+        )
+        self.drawing.activated = False
+        self.assertEqual((await self.details("generate_image"))["status"], "not_found")
+        self.prefs.disabled[self.event.unified_msg_origin] = [self.course.name]
+        self.assertEqual((await self.details("课表 周课表"))["status"], "not_found")
+
+    @run_without_io
     async def test_plugin_disable_uninstall_and_registration_reload(self):
         self.init()
         await self.observe()

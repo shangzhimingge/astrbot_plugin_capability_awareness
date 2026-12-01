@@ -59,6 +59,10 @@ class Settings:
     manual_capabilities: tuple[Manual, ...] = ()
     debug: bool = False
 
+    def publishes(self, entry_id: str) -> bool:
+        scope, _, _ = entry_id.rpartition(":")
+        return entry_id in self.public_entries or f"{scope}:*" in self.public_entries
+
     @classmethod
     def read(cls, raw):
         if not isinstance(raw, Mapping):

@@ -93,7 +93,7 @@ class Discovery:
                     "plugin", "plugin", plugin.name,
                     self.description(key, plugin.metadata, "desc", "已登记的 AstrBot 插件。"),
                     plugin.active, state,
-                    public=plugin.name == PLUGIN_NAME or key in self.settings.public_entries,
+                    public=plugin.name == PLUGIN_NAME or self.settings.publishes(key),
                     version=plugin.version, reason=_UNAVAILABLE_REASONS.get(state, ""),
                 )
             except Exception:
@@ -134,7 +134,7 @@ class Discovery:
                     key, name, "tool", "tool", source,
                     self.description(key, tool, "description", "已注册的 LLM 工具。"),
                     active and (plugin is None or plugin.active), state, permission,
-                    plugin is not None and key in self.settings.public_entries,
+                    plugin is not None and self.settings.publishes(key),
                     "llm_tool" if state == "available" else "none",
                     "由 AstrBot 的模型工具链提供。" if state == "available" else "",
                     reason=_UNAVAILABLE_REASONS.get(state, ""),
@@ -177,7 +177,7 @@ class Discovery:
                         key, name, kind, "command", plugin.name,
                         self.description(key, handler, "desc", "聊天命令组。" if is_group else "聊天命令。"),
                         plugin.active and gate != "disabled", state, permission,
-                        key in self.settings.public_entries,
+                        self.settings.publishes(key),
                         "chat_command" if state == "available" and not is_group else "none",
                         "由用户在聊天中输入命令，并按会话规则添加唤醒前缀。" if not is_group else
                         "使用下属子命令。",

@@ -64,9 +64,9 @@
   },
   "public_entries": {
     "type": "list",
-    "description": "允许公开的发现条目 ID",
+    "description": "发现条目的公开范围",
     "default": [],
-    "hint": "逐项添加完整 ID，例如 command:astrbot_plugin_course:课表。框架权限仍然生效。"
+    "hint": "支持完整 ID。plugin:* 公开已启用的插件简介。command:插件注册名:* 或 tool:插件注册名:* 批量公开单个插件的命令或工具。会话权限仍逐项检查。"
   },
   "reviewed_descriptions": {
     "type": "template_list",
