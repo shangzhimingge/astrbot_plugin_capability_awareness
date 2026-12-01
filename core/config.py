@@ -7,6 +7,15 @@ from .sanitizer import command_path, identifier, reviewed_text
 
 PLUGIN_NAME = "astrbot_plugin_capability_awareness"
 QUERY_TOOLS = frozenset({"bot_list_capabilities", "bot_capability_details"})
+BOOLEAN_SETTINGS = (
+    "allow_public_query", "discover_plugins", "discover_llm_tools", "discover_commands",
+    "hide_admin_only", "include_disabled_plugins", "debug",
+)
+NUMERIC_SETTINGS = {
+    "cache_ttl_seconds": (300, 0, 3600),
+    "max_capabilities": (20, 1, 100),
+    "max_description_chars": (160, 32, 400),
+}
 
 
 def bounded_int(value, default, low, high):
@@ -69,13 +78,13 @@ class Settings:
             return cls()
         flags = {
             name: value
-            for name in (
-                "allow_public_query", "discover_plugins", "discover_llm_tools",
-                "discover_commands", "hide_admin_only", "include_disabled_plugins", "debug",
-            )
+            for name in BOOLEAN_SETTINGS
             if type(value := raw.get(name)) is bool
         }
-        max_chars = bounded_int(raw.get("max_description_chars"), 160, 32, 400)
+        numbers = {
+            name: bounded_int(raw.get(name), *bounds) for name, bounds in NUMERIC_SETTINGS.items()
+        }
+        max_chars = numbers["max_description_chars"]
         manual = {}
         source = raw.get("manual_capabilities")
         for item in source[:512] if isinstance(source, (list, tuple)) else ():
@@ -91,9 +100,7 @@ class Settings:
                     reviews.append((key, description))
         return cls(
             **flags,
-            cache_ttl_seconds=bounded_int(raw.get("cache_ttl_seconds"), 300, 0, 3600),
-            max_capabilities=bounded_int(raw.get("max_capabilities"), 20, 1, 100),
-            max_description_chars=max_chars,
+            **numbers,
             public_entries=frozenset(item for item in strings(raw.get("public_entries")) if len(item) <= 210),
             reviewed_descriptions=tuple(reviews),
             manual_capabilities=tuple(manual.values()),

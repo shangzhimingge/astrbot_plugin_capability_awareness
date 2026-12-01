@@ -1,0 +1,8 @@
+{
+  "views": {
+    "publication": {
+      "title": "能力公开管理",
+      "description": "查看已安装插件并勾选允许公开的能力。"
+    }
+  }
+}

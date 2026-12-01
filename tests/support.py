@@ -2,7 +2,9 @@
 
 import importlib
 import sys
+from contextlib import closing
 from dataclasses import dataclass, field
+from functools import wraps
 from enum import Enum, auto
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -15,6 +17,19 @@ PACKAGE = ROOT.name
 
 def project_module(name):
     return importlib.import_module(f"{PACKAGE}.{name}")
+
+
+def run_without_io(test):
+    @wraps(test)
+    def run(self):
+        # The mocked coroutines complete without opening an event loop or a socket.
+        with closing(test(self)) as coroutine:
+            try:
+                coroutine.send(None)
+            except StopIteration:
+                return
+        self.fail("The mock unexpectedly attempted to wait for I/O")
+    return run
 
 
 class EventType(Enum):
@@ -139,6 +154,14 @@ class FakeContext:
         self.stars = stars
         self.tools = tools
         self.config = {}
+        self.registered_web_apis = []
+
+    def register_web_api(self, route, callback, methods, description):
+        for index, item in enumerate(self.registered_web_apis):
+            if item[0] == route and item[2] == methods:
+                self.registered_web_apis[index] = (route, callback, methods, description)
+                return
+        self.registered_web_apis.append((route, callback, methods, description))
 
     def get_all_stars(self):
         return self.stars
@@ -185,6 +208,26 @@ class FakeStar:
         self.context = context
 
 
+class FakeDashboardRequest:
+    def __init__(self):
+        self.username = "dashboard-admin"
+        self.payload = None
+
+    async def json(self, default=None):
+        return self.payload if self.payload is not None else default
+
+
+class FakePluginConfig(dict):
+    writes = 0
+    fail = False
+
+    def save_config(self, patch):
+        self.update(patch)
+        if self.fail:
+            raise OSError("simulated disk error")
+        self.writes += 1
+
+
 class Decorators:
     def __init__(self):
         self.tools = {}
@@ -210,6 +253,11 @@ def setup_plugin():
         "astrbot.api": {"AstrBotConfig": dict, "logger": SimpleNamespace(debug=lambda *args: None)},
         "astrbot.api.event": {"AstrMessageEvent": Event, "filter": decorators},
         "astrbot.api.star": {"Context": FakeContext, "Star": FakeStar, "register": lambda *args: lambda cls: cls},
+        "astrbot.api.web": {
+            "request": FakeDashboardRequest(),
+            "json_response": lambda data, **kwargs: (200, data),
+            "error_response": lambda message, *, status_code: (status_code, {"message": message}),
+        },
         "astrbot.core": {"sp": prefs},
         "astrbot.core.provider.entities": {"ProviderRequest": ProviderRequest},
         "astrbot.core.platform.message_type": {"MessageType": MessageType},

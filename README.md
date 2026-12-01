@@ -13,6 +13,16 @@ Bot 能力认知是一个 AstrBot 插件。用户问「你会什么」「可以�
 
 安装入口见 [AstrBot WebUI 文档](https://docs.astrbot.app/use/webui.html)。仓库地址为 [astrbot_plugin_capability_awareness](https://github.com/shangzhimingge/astrbot_plugin_capability_awareness)。
 
+## 能力公开管理页面
+
+在 AstrBot WebUI 进入 **插件 → Bot 能力认知 → 能力公开管理**。页面从实例读取已安装插件，按名称或 ID 搜索，按启用状态筛选。每个插件可以分别勾选简介、工具和命令，表头的「简介」可以批量勾选当前列表。管理类简介和本插件内置简介在列表中显示为固定状态。
+
+- 页面打开时读取插件齿轮中的当前设置，已有单项和批量规则会反映在勾选状态上。工具或命令的半选表示只公开了部分条目。
+- 保存写回同一份配置，在当前插件实例中立即生效。重新读取可以同步齿轮或其他管理页面的修改。页面发现配置版本冲突时会要求重新读取。
+- 使用过 `plugin:*` 时，取消单个简介会转为逐项规则，其余勾选保留。也可以使用「自动公开所有插件简介」恢复批量规则。
+- 查询和发现设置可在页面下方维护。手动能力与已审阅说明仍在插件齿轮中维护，页面保存会保留其内容。
+- 管理页面依赖 AstrBot Dashboard 的登录与插件权限。勾选改变能力目录的公开范围，实际查询继续遵守会话和工具权限。
+
 ## 配置
 
 | 配置 | 默认值 | 含义 |
@@ -120,6 +130,7 @@ platforms: []
 
 ```shell
 python -m unittest discover -v
+node --test tests/test_publication_rules.mjs
 ```
 
 测试覆盖公开目录、管理员私聊隔离、会话插件限制、实际工具集替换、重载、命令组继承、停用转换、异常元数据、大量插件和缓存。GCP、AstrNa 与 ContextAware 的联机联调需要配置相应插件与聊天模型的独立部署。

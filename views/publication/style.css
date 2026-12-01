@@ -1,0 +1,93 @@
+@charset "utf-8";
+
+:root {
+  color-scheme: light;
+  --background: #f5f7fb;
+  --surface: #fff;
+  --soft: #f8f9fd;
+  --line: #e1e6ef;
+  --text: #17213a;
+  --muted: #536078;
+  --accent: #3656c2;
+  --focus: #5b76de;
+  --accent-text: #fff;
+  --green: #165b44;
+  --green-bg: #e6f5ee;
+  --amber: #905315;
+  --amber-bg: #fff2db;
+  font: 15px/1.55 system-ui, "Microsoft YaHei", sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #121725;
+  --surface: #1b2233;
+  --soft: #202a3e;
+  --line: #344058;
+  --text: #edf1fd;
+  --muted: #adb9d2;
+  --accent: #a7b9ff;
+  --focus: #b7c4ff;
+  --accent-text: #102252;
+  --green: #b4e7ce;
+  --green-bg: #233d36;
+  --amber: #ffe0a7;
+  --amber-bg: #453522;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--text); background: var(--background); }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); line-height: 1.2; }
+h2 { font-size: 1.13rem; }
+p, #row-count { color: var(--muted); }
+.layout { max-width: 1120px; margin: 0 auto; padding: 26px clamp(14px, 3.5vw, 38px) 40px; }
+.page-header, .panel-header { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.page-header p, .panel-header p { margin-top: 5px; }
+.actions, .filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+button, input, select { font: inherit; }
+button, input[type="number"], input[type="search"], select {
+  min-height: 38px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text);
+}
+button { font-weight: 600; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--focus); }
+button:disabled { opacity: .58; cursor: default; }
+.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; vertical-align: middle; }
+input[type="search"] { width: min(230px, 100%); }
+.message { min-height: 24px; margin: 14px 0 8px; overflow-wrap: anywhere; }
+.message[data-tone="error"] { color: var(--amber); }
+.message[data-tone="success"] { color: var(--green); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.panel-header { padding: 18px 20px 14px; }
+.options { padding: 0 20px 14px; }
+.options label, th label, .settings label:not(.numeric) { display: flex; gap: 8px; align-items: center; }
+.options p { font-size: .85rem; margin-top: 5px; }
+.table-wrap { overflow: auto; max-height: min(62vh, 660px); border-block: 1px solid var(--line); }
+table { width: 100%; min-width: 505px; border-collapse: separate; border-spacing: 0; text-align: left; }
+thead { position: sticky; top: 0; z-index: 1; background: var(--soft); }
+th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { padding-left: 20px; }
+th:not(:first-child), td:not(:first-child) { white-space: nowrap; }
+th label { justify-content: center; }
+td.choices, th:nth-child(n + 3) { text-align: center; }
+.plugin-name { font-weight: 620; overflow-wrap: anywhere; }
+.plugin-id { display: block; color: var(--muted); font-size: .79rem; overflow-wrap: anywhere; }
+.state { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .82rem; }
+.state.on { color: var(--green); background: var(--green-bg); }
+.state.off { color: var(--muted); background: var(--soft); }
+.table-footer, .empty { padding: 11px 20px; font-size: .86rem; }
+.settings { margin-top: 16px; padding: 14px 20px; }
+.settings summary { cursor: pointer; font-weight: 650; }
+.settings p { margin: 8px 0 14px; font-size: .9rem; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 12px 20px; }
+.numeric { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.numeric input { width: 86px; }
+@media (max-width: 620px) {
+  .layout { padding-top: 16px; }
+  .panel-header, .options, .settings { padding-inline: 12px; }
+  .filters { width: 100%; }
+  .filters input { flex: 1; min-width: 0; width: auto; }
+  th, td { padding-inline: 7px; }
+  th:first-child, td:first-child { padding-left: 10px; }
+}

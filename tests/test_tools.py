@@ -1,7 +1,5 @@
 import json
 import unittest
-from contextlib import closing
-from functools import wraps
 from types import SimpleNamespace
 
 from .support import (
@@ -18,25 +16,13 @@ from .support import (
     forbidden,
     handler,
     project_module,
+    run_without_io,
     setup_plugin,
     star,
     tool,
 )
 
 PLUGIN_NAME = project_module("core.config").PLUGIN_NAME
-
-
-def run_without_io(test):
-    @wraps(test)
-    def run(self):
-        # These mocks complete synchronously and need no local networking for a loop.
-        with closing(test(self)) as coroutine:
-            try:
-                coroutine.send(None)
-            except StopIteration:
-                return
-        self.fail("The mock unexpectedly attempted to wait for I/O")
-    return run
 
 
 class PluginTests(unittest.TestCase):

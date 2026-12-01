@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>能力公开管理</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main class="layout">
+    <header class="page-header">
+      <div>
+        <h1>能力公开管理</h1>
+        <p>选择 Bot 可以向普通用户介绍哪些插件能力。</p>
+      </div>
+      <div class="actions">
+        <button id="refresh" type="button">重新读取</button>
+        <button id="save" class="primary" type="submit" form="configuration" disabled>保存配置</button>
+      </div>
+    </header>
+    <p id="message" class="message" role="status" aria-live="polite">正在读取插件和配置…</p>
+
+    <form id="configuration" hidden>
+      <section class="panel" aria-labelledby="installed-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="installed-title">已安装插件</h2>
+            <p id="summary"></p>
+          </div>
+          <div class="filters">
+            <input id="search" type="search" placeholder="搜索插件名称或 ID" aria-label="搜索插件名称或 ID" autocomplete="off">
+            <select id="status-filter" aria-label="筛选插件状态">
+              <option value="all">全部状态</option>
+              <option value="active">已启用</option>
+              <option value="inactive">已停用</option>
+            </select>
+          </div>
+        </div>
+        <div class="options">
+          <label>
+            <input id="automatic" type="checkbox">
+            自动公开所有插件简介（含以后安装）
+          </label>
+          <p>按组勾选会覆盖该插件以后注册的工具或命令。Bot 回答时仍检查会话权限和可用状态。</p>
+        </div>
+        <div class="table-wrap" role="region" aria-label="已安装插件公开范围" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">插件</th>
+                <th scope="col">状态</th>
+                <th scope="col"><label><input id="select-visible" type="checkbox" aria-label="勾选当前列表的全部简介"> 简介</label></th>
+                <th scope="col">工具</th>
+                <th scope="col">命令</th>
+              </tr>
+            </thead>
+            <tbody id="plugins"></tbody>
+          </table>
+        </div>
+        <p id="empty" class="empty" hidden></p>
+        <div class="table-footer"><span id="row-count"></span></div>
+      </section>
+
+      <details class="panel settings">
+        <summary>查询与发现设置</summary>
+        <p>此处和插件齿轮中的设置共用同一份配置。手动能力和已审阅说明可在齿轮中维护。</p>
+        <div class="settings-grid">
+          <label><input type="checkbox" name="allow_public_query"> 允许普通用户查询</label>
+          <label><input type="checkbox" name="discover_plugins"> 发现已载入插件</label>
+          <label><input type="checkbox" name="discover_llm_tools"> 发现 LLM 工具</label>
+          <label><input type="checkbox" name="discover_commands"> 发现聊天命令</label>
+          <label><input type="checkbox" name="hide_admin_only"> 管理员私聊也隐藏管理类能力</label>
+          <label><input type="checkbox" name="include_disabled_plugins"> 管理员私聊显示不可用条目</label>
+          <label><input type="checkbox" name="debug"> 记录调试信息</label>
+          <label class="numeric">说明缓存秒数 <input type="number" name="cache_ttl_seconds" min="0" max="3600" step="1" required></label>
+          <label class="numeric">单次查询条数 <input type="number" name="max_capabilities" min="1" max="100" step="1" required></label>
+          <label class="numeric">单条说明最大字符数 <input type="number" name="max_description_chars" min="32" max="400" step="1" required></label>
+        </div>
+      </details>
+    </form>
+  </main>
+</body>
+</html>

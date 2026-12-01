@@ -1,0 +1,8 @@
+{
+  "views": {
+    "publication": {
+      "title": "Capability visibility",
+      "description": "Review installed plugins and choose which capabilities to publish."
+    }
+  }
+}
