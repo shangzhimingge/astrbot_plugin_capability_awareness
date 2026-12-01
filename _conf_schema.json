@@ -1,0 +1,175 @@
+{
+  "allow_public_query": {
+    "type": "bool",
+    "description": "允许普通用户查询已公开能力",
+    "default": true
+  },
+  "discover_plugins": {
+    "type": "bool",
+    "description": "发现已载入插件",
+    "default": true
+  },
+  "discover_llm_tools": {
+    "type": "bool",
+    "description": "发现已注册的 LLM 工具",
+    "default": true
+  },
+  "discover_commands": {
+    "type": "bool",
+    "description": "发现聊天命令、命令组与子命令",
+    "default": true
+  },
+  "hide_admin_only": {
+    "type": "bool",
+    "description": "在管理员私聊中也隐藏管理类能力",
+    "default": true,
+    "hint": "普通用户和群聊始终隐藏管理类能力。"
+  },
+  "include_disabled_plugins": {
+    "type": "bool",
+    "description": "在管理员私聊列表中显示不可用条目",
+    "default": false,
+    "hint": "可用于诊断插件停用、会话限制和工具无法核实等状态。"
+  },
+  "cache_ttl_seconds": {
+    "type": "int",
+    "description": "已审阅描述的缓存秒数",
+    "default": 300,
+    "slider": {
+      "min": 0,
+      "max": 3600,
+      "step": 1
+    },
+    "hint": "0 为关闭，仅缓存展示文本。"
+  },
+  "max_capabilities": {
+    "type": "int",
+    "description": "单次查询最多返回的能力数",
+    "default": 20,
+    "slider": {
+      "min": 1,
+      "max": 100,
+      "step": 1
+    }
+  },
+  "max_description_chars": {
+    "type": "int",
+    "description": "单条说明的最大字符数",
+    "default": 160,
+    "slider": {
+      "min": 32,
+      "max": 400,
+      "step": 1
+    }
+  },
+  "public_entries": {
+    "type": "list",
+    "description": "允许公开的发现条目 ID",
+    "default": [],
+    "hint": "逐项添加完整 ID，例如 command:astrbot_plugin_course:课表。框架权限仍然生效。"
+  },
+  "reviewed_descriptions": {
+    "type": "template_list",
+    "description": "已审阅的发现条目说明",
+    "default": [],
+    "templates": {
+      "review": {
+        "name": "审阅说明",
+        "items": {
+          "id": {
+            "type": "string",
+            "description": "完整能力 ID",
+            "default": ""
+          },
+          "description": {
+            "type": "text",
+            "description": "已审阅的原始说明",
+            "default": "",
+            "hint": "原文变更后自动恢复为通用说明。"
+          }
+        }
+      }
+    }
+  },
+  "manual_capabilities": {
+    "type": "template_list",
+    "description": "手动维护的能力",
+    "default": [],
+    "templates": {
+      "capability": {
+        "name": "能力",
+        "items": {
+          "id": {
+            "type": "string",
+            "description": "能力 ID",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "description": "展示名称",
+            "default": ""
+          },
+          "description": {
+            "type": "text",
+            "description": "能力说明",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "description": "分类",
+            "default": "general"
+          },
+          "source_plugin": {
+            "type": "string",
+            "description": "来源插件注册名",
+            "default": ""
+          },
+          "requires_enabled_plugin": {
+            "type": "bool",
+            "description": "要求来源插件启用",
+            "default": true
+          },
+          "public": {
+            "type": "bool",
+            "description": "公开给普通用户",
+            "default": false
+          },
+          "invocable": {
+            "type": "bool",
+            "description": "有单独的使用入口",
+            "default": false
+          },
+          "permission": {
+            "type": "string",
+            "description": "能力权限",
+            "default": "admin",
+            "options": [
+              "admin",
+              "member"
+            ]
+          },
+          "tool_name": {
+            "type": "string",
+            "description": "绑定 LLM 工具名",
+            "default": ""
+          },
+          "command_name": {
+            "type": "string",
+            "description": "绑定完整聊天命令名",
+            "default": ""
+          },
+          "platforms": {
+            "type": "list",
+            "description": "平台适配器白名单",
+            "default": []
+          }
+        }
+      }
+    }
+  },
+  "debug": {
+    "type": "bool",
+    "description": "记录不含原始数据的调试信息",
+    "default": false
+  }
+}
