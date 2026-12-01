@@ -6,6 +6,7 @@
   <title>能力公开管理</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
+  <script type="module" src="./help.js"></script>
 </head>
 <body>
   <main class="layout">
@@ -14,11 +15,16 @@
         <h1>能力公开管理</h1>
         <p>选择 Bot 可以向普通用户介绍哪些插件能力。</p>
       </div>
-      <div class="actions">
+      <div id="publication-actions" class="actions">
         <button id="refresh" type="button">重新读取</button>
         <button id="save" class="primary" type="submit" form="configuration" disabled>保存配置</button>
       </div>
     </header>
+    <div class="tabs" role="tablist" aria-label="能力管理">
+      <button id="tab-publication" type="button" role="tab" aria-controls="panel-publication" aria-selected="true">公开范围</button>
+      <button id="tab-help" type="button" role="tab" aria-controls="panel-help" aria-selected="false">功能列表与帮助</button>
+    </div>
+    <section id="panel-publication" role="tabpanel" aria-labelledby="tab-publication">
     <p id="message" class="message" role="status" aria-live="polite">正在读取插件和配置…</p>
 
     <form id="configuration" hidden>
@@ -86,6 +92,48 @@
         </div>
       </details>
     </form>
+    </section>
+
+    <section id="panel-help" role="tabpanel" aria-labelledby="tab-help" hidden>
+      <p id="help-message" class="message" role="status" aria-live="polite"></p>
+      <form id="help-editor" hidden>
+        <section class="panel help-settings" aria-labelledby="help-settings-title">
+          <div class="panel-header">
+            <div>
+              <h2 id="help-settings-title">生成与发布</h2>
+              <p>按已保存的公开范围生成草稿。确认内容后发布，聊天触发才会生效。</p>
+            </div>
+            <div class="actions">
+              <button id="help-refresh" type="button">重新读取</button>
+              <button id="help-generate" type="button">一键生成</button>
+              <button class="primary" id="help-publish" type="submit">保存并发布</button>
+            </div>
+          </div>
+          <div class="settings-grid help-fields">
+            <label>AI 模型 <select id="help-provider"><option value="">请选择模型</option></select></label>
+            <label>列表标题 <input id="help-title" type="text" maxlength="60" required></label>
+            <label>列表触发词 <input id="help-list-trigger" type="text" maxlength="48" required></label>
+            <label>指令帮助触发词 <input id="help-page-trigger" type="text" maxlength="48" required></label>
+          </div>
+          <p id="help-example" class="help-example"></p>
+        </section>
+
+        <div class="help-layout">
+          <section class="panel help-content" aria-labelledby="help-preview-title">
+            <h2 id="help-preview-title">聊天预览</h2>
+            <label class="preview-control">预览内容 <select id="help-preview-selection"></select></label>
+            <pre id="help-preview"></pre>
+          </section>
+          <section class="panel help-content" aria-labelledby="help-draft-title">
+            <h2 id="help-draft-title">编辑帮助</h2>
+            <p>可以修改说明。指令名来自 AstrBot 的注册记录。</p>
+            <label class="preview-control">插件 <select id="help-draft-selection"></select></label>
+            <div id="help-draft-entries"></div>
+          </section>
+        </div>
+      </form>
+      <button id="help-retry" type="button" hidden>重新读取</button>
+    </section>
   </main>
 </body>
 </html>

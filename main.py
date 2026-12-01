@@ -5,16 +5,30 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, register
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.star.star import star_map
 
 from .core.astrbot_adapter import AstrBotAdapter, observe_request
 from .core.config import PLUGIN_NAME, Settings
 from .core.dashboard import DashboardError, dashboard_snapshot, update_dashboard_config
+from .core.help_dashboard import HelpDashboard
+from .core.help_pages import help_reply, read_help, trigger_match
 from .core.service import Catalog
 from .tools.capability_details import capability_details
 from .tools.list_capabilities import list_capabilities
 
 
-@register(PLUGIN_NAME, "shangzhimingge", "按需查询当前会话的 Bot 能力。", "v1.4.0")
+class HelpTriggerFilter(filter.CustomFilter):
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        metadata = star_map.get(__name__)
+        plugin = metadata.star_cls if metadata and metadata.activated else None
+        if plugin is None or plugin._closed:
+            return False
+        if not plugin.settings.allow_public_query and not (event.is_admin() and event.is_private_chat()):
+            return False
+        return trigger_match(event.get_message_str(), plugin._help) is not None
+
+
+@register(PLUGIN_NAME, "shangzhimingge", "按需查询当前会话的 Bot 能力。", "v1.5.0")
 class CapabilityAwareness(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
@@ -22,12 +36,18 @@ class CapabilityAwareness(Star):
         self._closed = False
         self._adapter = AstrBotAdapter(context, self._debug)
         self._apply_config()
+        self._help_dashboard = HelpDashboard(self)
         route = f"/{PLUGIN_NAME}/publication"
         self.context.register_web_api(route, self.get_publication, ["GET"], "Read capability settings")
         self.context.register_web_api(route, self.save_publication, ["POST"], "Save capability settings")
+        help_route = f"/{PLUGIN_NAME}/help"
+        self.context.register_web_api(help_route, self.get_help, ["GET"], "Read help editor")
+        self.context.register_web_api(help_route, self.publish_help, ["POST"], "Publish help pages")
+        self.context.register_web_api(f"{help_route}/generate", self.generate_help, ["POST"], "Generate help text")
 
     def _apply_config(self):
         self.settings = Settings.read(self.config)
+        self._help = read_help(self.config)
         self.catalog = Catalog(self._adapter, self.settings)
 
     def _publication_snapshot(self):
@@ -56,6 +76,42 @@ class CapabilityAwareness(Star):
             return json_response(self._publication_snapshot(), headers={"Cache-Control": "no-store"})
         except DashboardError as exc:
             return error_response(str(exc), status_code=exc.status)
+
+    async def _help_response(self, operation, *, receives_json=False):
+        try:
+            self._dashboard_guard()
+            if receives_json:
+                payload = await request.json(default=None)
+                self._dashboard_guard()
+                value = await operation(payload)
+            else:
+                value = await operation()
+            self._dashboard_guard()
+            return json_response(value, headers={"Cache-Control": "no-store"})
+        except DashboardError as exc:
+            return error_response(str(exc), status_code=exc.status)
+
+    async def get_help(self):
+        return await self._help_response(self._help_dashboard.snapshot)
+
+    async def publish_help(self):
+        return await self._help_response(self._help_dashboard.publish, receives_json=True)
+
+    async def generate_help(self):
+        return await self._help_response(self._help_dashboard.generate, receives_json=True)
+
+    @filter.custom_filter(HelpTriggerFilter, priority=100)
+    async def send_public_help(self, event: AstrMessageEvent):
+        draft = self._help
+        match = trigger_match(event.get_message_str(), draft)
+        if not match or self._closed:
+            return
+        catalog = self.catalog
+        groups = await catalog.help_groups(event)
+        if groups is None or draft is not self._help or self._closed:
+            return
+        text = help_reply(groups, draft, match, catalog.settings.max_description_chars)
+        yield event.plain_result(text).use_markdown(False).stop_event()
 
     async def terminate(self):
         self._closed = True

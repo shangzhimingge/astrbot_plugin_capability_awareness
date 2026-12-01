@@ -94,3 +94,24 @@ td.choices, th:nth-child(n + 3) { text-align: center; }
   th, td { padding-inline: 7px; }
   th:first-child, td:first-child { padding-left: 10px; }
 }
+
+.tabs { display: flex; gap: 6px; margin-top: 20px; border-bottom: 1px solid var(--line); }
+.tabs button { background: transparent; border-color: transparent; border-radius: 8px 8px 0 0; color: var(--muted); }
+.tabs button[aria-selected="true"] { background: var(--surface); border-color: var(--line); border-bottom-color: var(--surface); color: var(--accent); }
+.help-fields { padding: 0 20px 10px; }
+.help-fields label, .preview-control { display: grid; gap: 5px; min-width: 0; }
+.help-fields label { align-items: initial; }
+.help-fields input, .help-fields select, .preview-control select, .help-note {
+  width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--line);
+  border-radius: 8px; color: var(--text); background: var(--surface); font: inherit;
+}
+.help-example { padding: 0 20px 16px; font-size: .88rem; }
+.help-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+.help-content { padding: 16px 18px; }
+.help-content > p { margin-top: 4px; font-size: .88rem; }
+.preview-control { margin-block: 12px; }
+#help-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 34rem; overflow: auto; background: var(--soft); padding: 12px; border-radius: 8px; }
+#help-draft-entries { display: grid; gap: 10px; max-height: 34rem; overflow: auto; padding: 1px 5px; }
+.help-entry { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.help-note { resize: vertical; }
+@media (max-width: 760px) { .help-layout { grid-template-columns: 1fr; } }

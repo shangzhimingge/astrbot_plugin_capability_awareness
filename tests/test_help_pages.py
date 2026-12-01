@@ -1,0 +1,169 @@
+import json
+import unittest
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from .support import (
+    CommandFilter,
+    Event,
+    FakeContext,
+    FakePluginConfig,
+    PermissionType,
+    PermissionTypeFilter,
+    handler,
+    project_module,
+    run_without_io,
+    setup_plugin,
+    star,
+    tool,
+)
+
+PLUGIN_NAME = project_module("core.config").PLUGIN_NAME
+help_dashboard = project_module("core.help_dashboard")
+help_pages = project_module("core.help_pages")
+
+
+@asynccontextmanager
+async def no_io_timeout(_):
+    yield
+
+
+class HelpPageTests(unittest.TestCase):
+    def setUp(self):
+        self.main, self.prefs, handlers, self.decorators = setup_plugin()
+        self.own = star(PLUGIN_NAME)
+        self.course = star("astrbot_plugin_course")
+        self.course.display_name = "大学课表"
+        self.other = star("astrbot_plugin_private")
+        self.other.display_name = "未公开插件"
+        self.regular = tool("lookup_schedule", self.course)
+        self.privileged = tool("special_update", self.course)
+        self.context = FakeContext([self.own, self.course, self.other], [self.regular, self.privileged])
+        self.context.providers = [SimpleNamespace(meta=lambda: SimpleNamespace(id="chat-test", model="Test Model"))]
+        handlers.extend([
+            handler(self.course, CommandFilter("本周课表")),
+            handler(self.course, CommandFilter("维护课表"), PermissionTypeFilter(PermissionType.ADMIN)),
+            handler(self.other, CommandFilter("私有命令")),
+        ])
+        self.prefs.permissions["special_update"] = "admin"
+        self.config = FakePluginConfig({
+            "public_entries": [f"plugin:{self.course.name}", f"command:{self.course.name}:*", f"tool:{self.course.name}:*"],
+        })
+        self.plugin = self.main.CapabilityAwareness(self.context, self.config)
+        self.main.star_map[self.main.__name__] = SimpleNamespace(activated=True, star_cls=self.plugin)
+
+    async def snapshot(self):
+        code, data = await self.plugin.get_help()
+        self.assertEqual(code, 200)
+        return data
+
+    async def publish(self, snapshot, **changes):
+        draft = {
+            "title": "虚断功能指南",
+            "provider_id": "chat-test",
+            "list_trigger": "虚断菜单",
+            "help_trigger": "虚断帮助",
+            "descriptions": {
+                f"command:{self.course.name}:本周课表": "查询此周的课程安排",
+            },
+        }
+        draft.update(changes)
+        self.main.request.payload = {"revision": snapshot["revision"], "draft": draft}
+        return await self.plugin.publish_help()
+
+    @run_without_io
+    async def test_generation_uses_selected_model_and_only_public_catalog(self):
+        snap = await self.snapshot()
+        self.assertEqual(snap["providers"], [{"id": "chat-test", "model": "Test Model"}])
+        self.context.generate_text = json.dumps({"1": "能力查询说明", "2": "https://private.example", "999": "不存在"})
+        self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
+        with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+            code, drafted = await self.plugin.generate_help()
+        self.assertEqual(code, 200)
+        self.assertEqual(len(drafted["descriptions"]), 1)
+        self.assertIsNone(drafted["next_offset"])
+        self.assertFalse((await self.snapshot())["draft"]["published"])
+        self.assertEqual(self.config.writes, 0)
+
+        call = self.context.generation_calls[0]
+        self.assertEqual(call["chat_provider_id"], "chat-test")
+        self.assertEqual(call["contexts"], [])
+        self.assertIsNone(call["tools"])
+        supplied = {entry["name"] for entry in json.loads(call["prompt"])}
+        self.assertIn("本周课表", supplied)
+        self.assertIn("lookup_schedule", supplied)
+        self.assertNotIn("维护课表", supplied)
+        self.assertNotIn("special_update", supplied)
+        self.assertNotIn("私有命令", supplied)
+
+    @run_without_io
+    async def test_publication_and_chat_trigger_recheck_session_permissions(self):
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        filter_ = self.decorators.message_filters["send_public_help"]
+        self.assertFalse(filter_.filter(event, {}))
+
+        snap = await self.snapshot()
+        code, saved = await self.publish(snap)
+        self.assertEqual(code, 200)
+        self.assertTrue(saved["draft"]["published"])
+        self.assertTrue(filter_.filter(event, {}))
+
+        result = [r async for r in self.plugin.send_public_help(event)]
+        self.assertEqual(len(result), 1)
+        self.assertFalse(result[0].markdown)
+        self.assertTrue(result[0].stopped)
+        self.assertIn("虚断功能指南", result[0].text)
+        self.assertIn("大学课表", result[0].text)
+
+        event.message_str = f"虚断帮助 {self.course.name}"
+        result = [r async for r in self.plugin.send_public_help(event)]
+        self.assertIn("本周课表", result[0].text)
+        self.assertIn("查询此周的课程安排", result[0].text)
+        self.assertIn("模型工具 lookup_schedule", result[0].text)
+        self.assertNotIn("维护课表", result[0].text)
+        self.assertNotIn("special_update", result[0].text)
+
+        self.prefs.disabled[event.unified_msg_origin] = [self.course.name]
+        result = [r async for r in self.plugin.send_public_help(event)]
+        self.assertNotIn("本周课表", result[0].text)
+
+        self.prefs.disabled.clear()
+        self.config["public_entries"] += [f"exclude:{self.course.name}"]
+        self.plugin._apply_config()
+        result = [r async for r in self.plugin.send_public_help(event)]
+        self.assertNotIn("本周课表", result[0].text)
+
+        event.message_str = "虚断菜单帮我写代码"
+        self.assertFalse(filter_.filter(event, {}))
+        self.assertEqual([r async for r in self.plugin.send_public_help(event)], [])
+
+    @run_without_io
+    async def test_write_and_generation_validate_draft_and_revision(self):
+        snap = await self.snapshot()
+        self.assertEqual((await self.publish(snap, help_trigger="虚断菜单"))[0], 400)
+        self.assertEqual((await self.publish(snap, descriptions={"command:private:secret": "填入说明"}))[0], 400)
+        self.assertEqual((await self.publish(snap, descriptions={
+            f"plugin:{self.course.name}": "https://private.example",
+        }))[0], 400)
+        self.assertEqual(self.config.writes, 0)
+
+        self.main.request.payload = {"revision": snap["revision"], "provider_id": "absent", "offset": 0}
+        self.assertEqual((await self.plugin.generate_help())[0], 400)
+        self.assertEqual(self.context.generation_calls, [])
+        self.config["public_entries"] += [f"exclude:{self.course.name}"]
+        self.plugin._apply_config()
+        self.assertEqual((await self.publish(snap))[0], 409)
+        self.main.request.username = None
+        self.assertEqual((await self.plugin.get_help())[0], 401)
+        self.assertEqual((await self.plugin.generate_help())[0], 401)
+
+    def test_pagination_and_trigger_matching(self):
+        draft = help_pages.read_help({"help_pages": {"published": True}})
+        self.assertIsNone(help_pages.trigger_match("讨论功能列表", draft))
+        self.assertIsNone(help_pages.trigger_match("功能列表 写代码", draft))
+        self.assertEqual(help_pages.trigger_match(" 功能列表  2 ", draft), ("list", "2"))
+        long_lines = ["甲" * 640, "乙" * 640, "丙" * 640]
+        self.assertIn("第 4 页", help_pages.page_text("列表", long_lines, 4, "提示"))
+        self.assertIn("（2/3）", help_pages.page_text("列表", long_lines, 2, "提示"))

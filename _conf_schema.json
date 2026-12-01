@@ -163,5 +163,11 @@
     "type": "bool",
     "description": "记录不含原始数据的调试信息",
     "default": false
+  },
+  "help_pages": {
+    "type": "dict",
+    "description": "已发布的功能列表与帮助",
+    "default": {},
+    "invisible": true
   }
 }

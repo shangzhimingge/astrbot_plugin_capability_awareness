@@ -44,7 +44,11 @@ class DashboardTests(unittest.TestCase):
         route = f"/{PLUGIN_NAME}/publication"
         self.assertEqual(
             {(path, tuple(methods)) for path, _, methods, _ in self.context.registered_web_apis},
-            {(route, ("GET",)), (route, ("POST",))},
+            {
+                (route, ("GET",)), (route, ("POST",)),
+                (f"/{PLUGIN_NAME}/help", ("GET",)), (f"/{PLUGIN_NAME}/help", ("POST",)),
+                (f"/{PLUGIN_NAME}/help/generate", ("POST",)),
+            },
         )
         self.context.stars.append(star("astrbot_plugin_added_later"))
         data = await self.snapshot()
@@ -162,7 +166,7 @@ class DashboardTests(unittest.TestCase):
         replacement = self.main.CapabilityAwareness(self.context, self.config)
         await self.plugin.terminate()
         self.assertEqual((await self.plugin.get_publication())[0], 503)
-        self.assertEqual(len(self.context.registered_web_apis), 2)
+        self.assertEqual(len(self.context.registered_web_apis), 5)
         self.assertTrue(all(callback.__self__ is replacement for _, callback, _, _ in self.context.registered_web_apis))
         await replacement.terminate()
         self.assertEqual(self.context.registered_web_apis, [])

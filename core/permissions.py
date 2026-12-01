@@ -9,7 +9,7 @@ from .config import PLUGIN_NAME
 @dataclass(slots=True)
 class Access:
     operator: bool
-    platform: str
+    platform: str | None
     plugin_allowlists: tuple[frozenset, ...]
     disabled_plugins: frozenset | None
     tool_permissions: Mapping | None
@@ -27,7 +27,7 @@ class Access:
             name in self.disabled_plugins or any(name not in names for names in self.plugin_allowlists)
         ):
             return "blocked"
-        if platforms and self.platform not in platforms:
+        if platforms and self.platform is not None and self.platform not in platforms:
             return "blocked"
         return "available"
 

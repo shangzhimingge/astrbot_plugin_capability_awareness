@@ -1,0 +1,245 @@
+const bridge = window.AstrBotPluginView;
+const get = id => document.getElementById(id);
+const publicationTab = get("tab-publication");
+const helpTab = get("tab-help");
+const form = get("help-editor");
+const provider = get("help-provider");
+const title = get("help-title");
+const listTrigger = get("help-list-trigger");
+const pageTrigger = get("help-page-trigger");
+const previewSelect = get("help-preview-selection");
+const draftSelect = get("help-draft-selection");
+const generate = get("help-generate");
+const publish = get("help-publish");
+const fields = [provider, title, listTrigger, pageTrigger];
+const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
+
+let data = null;
+let notes = {};
+let dirty = false;
+let busy = false;
+
+function message(text, tone = "") {
+  get("help-message").textContent = text;
+  get("help-message").dataset.tone = tone;
+}
+
+function option(value, label) {
+  const node = document.createElement("option");
+  node.value = value;
+  node.textContent = label;
+  return node;
+}
+
+function labelFor(entry) {
+  if (entry.invocation === "registered_tool") return "模型工具";
+  if (entry.invocation === "chat_command") return "聊天命令";
+  return kindNames[entry.kind] || "能力";
+}
+
+function description(entry) {
+  const text = notes[entry.id]?.trim() || entry.description;
+  return data.description_limit == null ? text : Array.from(text).slice(0, data.description_limit).join("");
+}
+
+function renderPreview() {
+  const groups = data.groups;
+  const listWord = listTrigger.value || "功能列表";
+  const helpWord = pageTrigger.value || "功能帮助";
+  get("help-example").textContent = "聊天触发示例：" + listWord + "　｜　" + helpWord + " 1";
+  if (!groups.length) {
+    get("help-preview").textContent = "当前公开目录为空。请先保存公开范围。";
+    return;
+  }
+  let lines;
+  if (previewSelect.value === "list") {
+    lines = [title.value || "功能列表", ""];
+    for (const [i, group] of groups.entries()) {
+      const intro = group.entries.find(entry => entry.kind === "plugin");
+      const first = group.entries[0];
+      let summary = group.entries.slice(0, 3).map(entry => entry.name).join("、");
+      if (intro) summary = description(intro);
+      else if (notes[first.id]?.trim()) summary = first.name + " · " + description(first);
+      lines.push((i + 1) + ". " + group.label + " · " + summary);
+    }
+    lines.push("", "查看帮助：" + helpWord + " <编号或插件名>");
+  } else {
+    const index = Number(previewSelect.value);
+    const group = groups[index];
+    lines = [group.label + " · 指令帮助", ""];
+    for (const entry of group.entries) {
+      lines.push(entry.kind === "plugin" ? description(entry) : "• " + labelFor(entry) + " " + entry.name + " · " + description(entry));
+    }
+    if (group.entries.some(entry => entry.invocation === "chat_command")) {
+      lines.push("输入聊天命令时，请按当前会话规则添加唤醒前缀。");
+    }
+    if (group.entries.some(entry => entry.invocation === "registered_tool")) {
+      lines.push("模型工具能否调用，取决于当前会话实际加载的模型工具。");
+    }
+    lines.push("", "注册名：" + (group.source || "general"));
+  }
+  get("help-preview").textContent = lines.join("\n");
+}
+
+function renderEditor() {
+  const group = data.groups[Number(draftSelect.value)];
+  const entries = get("help-draft-entries");
+  const content = document.createDocumentFragment();
+  for (const entry of group?.entries || []) {
+    const label = document.createElement("label");
+    label.className = "help-entry";
+    const heading = document.createElement("span");
+    heading.textContent = labelFor(entry) + " · " + entry.name;
+    const input = document.createElement("textarea");
+    input.className = "help-note";
+    input.rows = 2;
+    input.maxLength = 240;
+    input.value = notes[entry.id] || "";
+    input.placeholder = entry.description;
+    input.disabled = busy;
+    input.addEventListener("input", () => {
+      notes[entry.id] = input.value;
+      dirty = true;
+      renderPreview();
+    });
+    label.append(heading, input);
+    content.append(label);
+  }
+  entries.replaceChildren(content);
+}
+
+function setBusy(active) {
+  busy = active;
+  for (const field of [...fields, draftSelect, previewSelect, get("help-refresh"), get("help-retry")]) {
+    field.disabled = active;
+  }
+  for (const input of form.querySelectorAll("textarea")) input.disabled = active;
+  generate.disabled = active || !provider.value || !data?.groups.length;
+  publish.disabled = active || !data?.groups.length;
+}
+
+function applySnapshot(snapshot) {
+  const previousSource = data?.groups[Number(draftSelect.value)]?.source;
+  data = snapshot;
+  const ids = new Set(data.groups.flatMap(group => group.entries.map(entry => entry.id)));
+  notes = Object.fromEntries(Object.entries(data.draft.descriptions).filter(([id]) => ids.has(id)));
+  const selected = data.draft.provider_id;
+  provider.replaceChildren(option("", "请选择模型"));
+  for (const model of data.providers) {
+    provider.append(option(model.id, model.model ? model.model + " · " + model.id : model.id));
+  }
+  if (selected && !data.providers.some(model => model.id === selected)) {
+    const unavailable = option(selected, selected + "（当前不可用）");
+    unavailable.disabled = true;
+    provider.append(unavailable);
+  }
+  provider.value = selected;
+  title.value = data.draft.title;
+  listTrigger.value = data.draft.list_trigger;
+  pageTrigger.value = data.draft.help_trigger;
+  const options = data.groups.map((group, i) => option(String(i), group.label));
+  draftSelect.replaceChildren(...options);
+  previewSelect.replaceChildren(option("list", "功能总表"), ...options.map(node => node.cloneNode(true)));
+  const previousIndex = data.groups.findIndex(group => group.source === previousSource);
+  if (previousIndex >= 0) draftSelect.value = String(previousIndex);
+  previewSelect.value = "list";
+  form.hidden = false;
+  get("help-retry").hidden = true;
+  dirty = false;
+  renderEditor();
+  renderPreview();
+}
+
+async function load() {
+  if (busy) return;
+  setBusy(true);
+  message("正在读取已发布内容和公开目录…");
+  try {
+    await bridge.ready();
+    applySnapshot(await bridge.apiGet("help"));
+    message(data.draft.published ? "已发布。下方修改保存后生效。" : "尚未发布。可先生成或编辑草稿。");
+  } catch (error) {
+    message(error.message || "读取帮助配置失败。", "error");
+    get("help-retry").hidden = Boolean(data);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function changeTab(showHelp) {
+  publicationTab.setAttribute("aria-selected", String(!showHelp));
+  helpTab.setAttribute("aria-selected", String(showHelp));
+  get("panel-publication").hidden = showHelp;
+  get("publication-actions").hidden = showHelp;
+  get("panel-help").hidden = !showHelp;
+  if (showHelp && !dirty) load();
+}
+
+publicationTab.addEventListener("click", () => changeTab(false));
+helpTab.addEventListener("click", () => changeTab(true));
+get("help-retry").addEventListener("click", load);
+get("help-refresh").addEventListener("click", () => {
+  if (!dirty || window.confirm("重新读取会放弃未发布的编辑，继续吗？")) load();
+});
+for (const field of fields) {
+  field.addEventListener("input", () => {
+    dirty = true;
+    renderPreview();
+    setBusy(false);
+  });
+}
+previewSelect.addEventListener("change", renderPreview);
+draftSelect.addEventListener("change", () => {
+  previewSelect.value = draftSelect.value;
+  renderEditor();
+  renderPreview();
+});
+
+generate.addEventListener("click", async () => {
+  if (busy || !provider.value || !data?.groups.length) return;
+  const providerId = provider.value;
+  let offset = 0;
+  let generated = 0;
+  setBusy(true);
+  message("正在用所选模型生成草稿…");
+  try {
+    while (offset !== null) {
+      const result = await bridge.apiPost("help/generate", {
+        revision: data.revision, provider_id: providerId, offset,
+      });
+      Object.assign(notes, result.descriptions);
+      generated += Object.keys(result.descriptions).length;
+      dirty ||= generated > 0;
+      offset = result.next_offset;
+      renderEditor();
+      renderPreview();
+      message("已处理 " + result.processed + "/" + result.total + " 条能力…");
+    }
+    message(generated ? "生成了 " + generated + " 条说明。请预览编辑后发布。" : "模型未返回可用说明，仍可编辑并使用现有说明。", generated ? "success" : "");
+  } catch (error) {
+    message(error.message || "生成失败。已生成的草稿仍保留。", "error");
+  } finally {
+    setBusy(false);
+  }
+});
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (busy || !data?.groups.length) return;
+  setBusy(true);
+  message("正在发布帮助…");
+  try {
+    applySnapshot(await bridge.apiPost("help", {
+      revision: data.revision,
+      draft: {
+        title: title.value, provider_id: provider.value, list_trigger: listTrigger.value,
+        help_trigger: pageTrigger.value, descriptions: notes,
+      },
+    }));
+    message("帮助已发布，聊天触发词已生效。", "success");
+  } catch (error) {
+    message(error.message || "发布失败，草稿仍保留。", "error");
+  } finally {
+    setBusy(false);
+  }
+});

@@ -125,8 +125,29 @@ class Event:
     def set_extra(self, key, value):
         self.extra[key] = value
 
+    def get_message_str(self):
+        return getattr(self, "message_str", "")
+
+    def plain_result(self, text):
+        return FakeMessageResult(text)
+
     send = forbidden
     request_llm = forbidden
+
+
+class FakeMessageResult:
+    def __init__(self, text):
+        self.text = text
+        self.markdown = True
+        self.stopped = False
+
+    def use_markdown(self, value):
+        self.markdown = value
+        return self
+
+    def stop_event(self):
+        self.stopped = True
+        return self
 
 
 class Prefs:
@@ -155,6 +176,16 @@ class FakeContext:
         self.tools = tools
         self.config = {}
         self.registered_web_apis = []
+        self.providers = []
+        self.generation_calls = []
+        self.generate_text = ""
+
+    def get_all_providers(self):
+        return self.providers
+
+    async def llm_generate(self, **kwargs):
+        self.generation_calls.append(kwargs)
+        return SimpleNamespace(completion_text=self.generate_text)
 
     def register_web_api(self, route, callback, methods, description):
         for index, item in enumerate(self.registered_web_apis):
@@ -229,9 +260,18 @@ class FakePluginConfig(dict):
 
 
 class Decorators:
+    CustomFilter = object
+
     def __init__(self):
         self.tools = {}
         self.hooks = {}
+        self.message_filters = {}
+
+    def custom_filter(self, predicate, **kwargs):
+        def decorator(function):
+            self.message_filters[function.__name__] = predicate()
+            return function
+        return decorator
 
     def llm_tool(self, *, name):
         def decorator(function):
@@ -261,6 +301,7 @@ def setup_plugin():
         "astrbot.core": {"sp": prefs},
         "astrbot.core.provider.entities": {"ProviderRequest": ProviderRequest},
         "astrbot.core.platform.message_type": {"MessageType": MessageType},
+        "astrbot.core.star.star": {"star_map": {}},
         "astrbot.core.star.filter.command": {"CommandFilter": CommandFilter},
         "astrbot.core.star.filter.command_group": {"CommandGroupFilter": CommandGroupFilter},
         "astrbot.core.star.filter.event_message_type": {"EventMessageTypeFilter": EventMessageTypeFilter},

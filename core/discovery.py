@@ -99,7 +99,7 @@ class Discovery:
             except Exception:
                 self.adapter.debug("plugin description")
 
-    def tool_entries(self, by_module, access):
+    def tool_entries(self, by_module, access, *, for_help=False):
         try:
             tools = self.adapter.tools()
         except Exception:
@@ -129,13 +129,13 @@ class Discovery:
                 permission = access.tool_permission(name)
                 if is_management(name):
                     permission = "admin"
-                state = self.tool_state(name, module, active, plugin, permission, access)
+                state = self.tool_state(name, module, active, plugin, permission, access, for_help=for_help)
                 yield Entry(
                     key, name, "tool", "tool", source,
                     self.description(key, tool, "description", "已注册的 LLM 工具。"),
                     active and (plugin is None or plugin.active), state, permission,
                     plugin is not None and self.settings.publishes(key),
-                    "llm_tool" if state == "available" else "none",
+                    ("registered_tool" if for_help else "llm_tool") if state == "available" else "none",
                     "由 AstrBot 的模型工具链提供。" if state == "available" else "",
                     reason=_UNAVAILABLE_REASONS.get(state, ""),
                 )
@@ -143,14 +143,18 @@ class Discovery:
                 self.adapter.debug("tool description")
 
     @staticmethod
-    def tool_state(name, module, active, plugin, permission, access):
+    def tool_state(name, module, active, plugin, permission, access, *, for_help=False):
         if not active:
             return "disabled"
         if plugin is not None and (state := plugin.state(access)) != "available":
             return state
         if permission == "admin" and not access.operator:
             return "blocked"
-        if permission == "unknown" or access.actual_tools is None or plugin is None:
+        if permission == "unknown" or plugin is None:
+            return "unknown"
+        if for_help:
+            return "available"
+        if access.actual_tools is None:
             return "unknown"
         if name not in access.actual_tools:
             return "blocked"
@@ -206,7 +210,7 @@ class Discovery:
         elif plugin is not None:
             state = plugin.state(access)
         enabled = plugin.active if plugin else not manual.source_plugin
-        if manual.platforms and access.platform not in manual.platforms:
+        if manual.platforms and access.platform is not None and access.platform not in manual.platforms:
             state = restrictive_state(state, "blocked")
         if any(is_management(value) for value in (manual.id, manual.name, manual.category, manual.description)):
             permission = "admin"
@@ -239,13 +243,13 @@ class Discovery:
             usage if state == "available" else "", reason=_UNAVAILABLE_REASONS.get(state, reason),
         )
 
-    def entries(self, by_name, by_module, access):
+    def entries(self, by_name, by_module, access, *, for_help=False):
         settings = self.settings
         discovered = {}
         if settings.discover_plugins:
             discovered.update((entry.id, entry) for entry in self.plugin_entries(by_name, access))
         if settings.discover_llm_tools or any(item.tool_name for item in settings.manual_capabilities):
-            tools = {entry.id: entry for entry in self.tool_entries(by_module, access)}
+            tools = {entry.id: entry for entry in self.tool_entries(by_module, access, for_help=for_help)}
         else:
             tools = {}
         if settings.discover_commands or any(item.command_name for item in settings.manual_capabilities):

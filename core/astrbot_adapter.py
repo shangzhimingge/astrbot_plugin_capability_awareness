@@ -60,7 +60,6 @@ class AstrBotAdapter:
         platform = ""
         allowlists = []
         disabled = None
-        permissions = None
         builtin_disabled = True
         command_context_known = False
         try:
@@ -95,16 +94,25 @@ class AstrBotAdapter:
         except Exception:
             self.debug("session")
 
+        return Access(
+            operator, platform, tuple(allowlists), disabled, await self.tool_permissions(),
+            self.actual_tools(event), builtin_disabled, command_context_known, event,
+        )
+
+    async def tool_permissions(self):
         try:
             raw = await sp.global_get("tool_permissions", {})
             default = raw.get("_default", {})
             if isinstance(default, Mapping):
-                permissions = default
+                return default
         except Exception:
             self.debug("tool permissions")
+        return None
+
+    async def preview_access(self):
+        # A dashboard preview has no chat platform, persona or event.
         return Access(
-            operator, platform, tuple(allowlists), disabled, permissions, self.actual_tools(event),
-            builtin_disabled, command_context_known, event,
+            False, None, (), frozenset(), await self.tool_permissions(), None, False, True, None,
         )
 
     def actual_tools(self, event):
@@ -154,7 +162,7 @@ class AstrBotAdapter:
                 else:
                     state = "unknown" if state == "available" else state
             elif constraint_type in (EventMessageTypeFilter, PlatformAdapterTypeFilter):
-                if not constraint_type.filter(constraint, access.event, None):
+                if access.event is not None and not constraint_type.filter(constraint, access.event, None):
                     state = "blocked"
             elif constraint is not node and state == "available":
                 state = "unknown"
