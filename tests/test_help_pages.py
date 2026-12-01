@@ -159,6 +159,46 @@ class HelpPageTests(unittest.TestCase):
         self.assertEqual((await self.plugin.get_help())[0], 401)
         self.assertEqual((await self.plugin.generate_help())[0], 401)
 
+    @run_without_io
+    async def test_short_function_names_are_used_in_lists_and_help(self):
+        self.course.display_name = self.course.name
+        snap = await self.snapshot()
+        course = next(group for group in snap["groups"] if group["source"] == self.course.name)
+        self.assertEqual(course["display_name"], "本周课表")
+        code, _ = await self.publish(snap, labels={self.course.name: self.course.name})
+        self.assertEqual(code, 400)
+        code, saved = await self.publish(snap, labels={self.course.name: "查课表"})
+        self.assertEqual(code, 200)
+        self.assertEqual(saved["draft"]["labels"], {self.course.name: "查课表"})
+
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        result = [r async for r in self.plugin.send_public_help(event)]
+        self.assertIn("查课表", result[0].text)
+        self.assertNotIn(self.course.name, result[0].text)
+        self.assertNotIn("lookup_schedule", result[0].text)
+        self.assertNotIn("查询此周的课程安排", result[0].text)
+
+        event.message_str = "虚断帮助 查课表"
+        result = [r async for r in self.plugin.send_public_help(event)]
+        self.assertIn("查课表 · 指令帮助", result[0].text)
+        self.assertIn("本周课表", result[0].text)
+        self.assertNotIn(self.course.name, result[0].text)
+
+    def test_generated_labels_are_used_only_for_the_corresponding_function(self):
+        batch = [
+            {"id": "plugin:astrbot_plugin_example", "source": "astrbot_plugin_example", "public_features": ["课表"]},
+            {"id": "command:astrbot_plugin_example:查询", "source": "astrbot_plugin_example"},
+            {"id": "plugin:astrbot_plugin_other", "source": "astrbot_plugin_other", "public_features": []},
+        ]
+        notes, labels = help_dashboard.parse_generated(json.dumps({
+            "1": {"description": "查询本周的课程", "label": "查课表"},
+            "2": {"description": "查询课程安排", "label": "不覆盖当前名称"},
+            "3": {"label": "astrbot_plugin_other"},
+        }), batch)
+        self.assertEqual(labels, {"astrbot_plugin_example": "查课表"})
+        self.assertEqual(len(notes), 2)
+
     def test_pagination_and_trigger_matching(self):
         draft = help_pages.read_help({"help_pages": {"published": True}})
         self.assertIsNone(help_pages.trigger_match("讨论功能列表", draft))

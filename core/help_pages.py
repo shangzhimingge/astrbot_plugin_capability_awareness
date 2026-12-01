@@ -1,11 +1,16 @@
 """Published help text is attached to verified catalog entries by ID."""
 
+import re
 from collections.abc import Mapping
 
 from .sanitizer import command_path, reviewed_text
 
 HELP_KEY = "help_pages"
 TEXT_LIMIT = 240
+LABEL_LIMIT = 16
+
+_CJK = re.compile(r"[\u3400-\u9fff]")
+_INTERNAL_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+", re.I)
 DEFAULT_TITLE = "功能列表"
 DEFAULT_LIST = "功能列表"
 DEFAULT_HELP = "功能帮助"
@@ -23,17 +28,48 @@ def read_help(config):
     raw = config.get(HELP_KEY) if isinstance(config, Mapping) else None
     raw = raw if isinstance(raw, dict) else {}
     notes = raw.get("descriptions")
+    labels = raw.get("labels")
     return {
         "published": raw.get("published") is True,
         "title": reviewed_text(raw.get("title"), 60) or DEFAULT_TITLE,
         "provider_id": raw.get("provider_id") if type(raw.get("provider_id")) is str else "",
         "list_trigger": trigger_text(raw.get("list_trigger")) or DEFAULT_LIST,
         "help_trigger": trigger_text(raw.get("help_trigger")) or DEFAULT_HELP,
+        "labels": {
+            source: name for source, text in list(labels.items())[:4096]
+            if type(source) is str and len(source) <= 96 and (name := short_name(text, source))
+        } if isinstance(labels, dict) else {},
         "descriptions": {
             key: value for key, text in list(notes.items())[:4096]
             if type(key) is str and len(key) <= 210 and (value := reviewed_text(text, TEXT_LIMIT))
         } if isinstance(notes, dict) else {},
     }
+
+
+def short_name(value, source=""):
+    name = reviewed_text(value, LABEL_LIMIT + 1)
+    if not name or len(name) > LABEL_LIMIT or name.isdecimal():
+        return ""
+    folded = name.casefold()
+    registered = source.casefold()
+    if folded == registered or (len(registered) >= 8 and registered in folded) or _INTERNAL_NAME.search(name):
+        return ""
+    if any(mark in name for mark in "。！？；!?;"):
+        return ""
+    return name
+
+
+def group_name(group, index, labels):
+    source, label, entries = group
+    base = re.split(r"[（(【\[]", label, maxsplit=1)[0]
+    name = short_name(labels.get(source), source) or short_name(base, source)
+    if name:
+        return name
+    for entry in entries:
+        if entry.kind in ("manual", "command", "command_group") and _CJK.search(entry.name):
+            if name := short_name(entry.name, source):
+                return name
+    return f"功能 {index}"
 
 
 def trigger_text(value):
@@ -87,6 +123,7 @@ def page_text(heading, lines, page, hint):
 def help_reply(groups, draft, match, description_limit=None):
     kind, arg = match
     help_trigger = draft["help_trigger"]
+    labels = draft.get("labels", {})
 
     def note(entry):
         description = draft["descriptions"].get(entry.id) or entry.description
@@ -96,28 +133,20 @@ def help_reply(groups, draft, match, description_limit=None):
         key = value.casefold()
         return [
             (index, group) for index, group in enumerate(groups, 1)
-            if key in {str(index), group[0].casefold() or "general", group[1].casefold()}
+            if key in {str(index), group[0].casefold() or "general", group[1].casefold(),
+                       group_name(group, index, labels).casefold()}
         ]
 
     if not groups:
         return "当前会话没有可公开的功能。"
 
     if kind == "list":
-        lines = []
-        for i, (_, label, entries) in enumerate(groups, 1):
-            intro = next((entry for entry in entries if entry.kind == "plugin"), None)
-            if intro:
-                summary = note(intro)
-            elif entries[0].id in draft["descriptions"]:
-                summary = f"{entries[0].name} · {note(entries[0])}"
-            else:
-                summary = "、".join(entry.name for entry in entries[:3])
-            lines.append(f"{i}. {label} · {summary}")
-        hint = f"查看帮助：{help_trigger} <编号或插件名>\n翻页：{draft['list_trigger']} <页码>"
+        lines = [f"{i}. {group_name(group, i, labels)}" for i, group in enumerate(groups, 1)]
+        hint = f"查看帮助：{help_trigger} <编号或功能名>\n翻页：{draft['list_trigger']} <页码>"
         return page_text(draft["title"], lines, page_number(arg) or 1, hint)
 
     if not arg:
-        return f"用法：{help_trigger} <编号、插件名或注册名> [页码]\n查看编号：{draft['list_trigger']}"
+        return f"用法：{help_trigger} <编号或功能名> [页码]\n查看编号：{draft['list_trigger']}"
     matches = matching_groups(arg)
     page = 1
     if not matches:
@@ -126,10 +155,12 @@ def help_reply(groups, draft, match, description_limit=None):
             page = parsed_page
             matches = matching_groups(target)
     if len(matches) != 1:
-        message = "有重名的插件，请使用编号或注册名。" if matches else "当前会话没有可查看的对应帮助。"
+        message = "有重名的功能，请使用编号。" if matches else "当前会话没有可查看的对应帮助。"
         return f"{message}\n查看列表：{draft['list_trigger']}"
 
-    index, (source, label, entries) = matches[0]
+    index, group = matches[0]
+    label = group_name(group, index, labels)
+    _, _, entries = group
     lines = []
     for entry in entries:
         description = note(entry)
@@ -146,5 +177,5 @@ def help_reply(groups, draft, match, description_limit=None):
         lines.append("输入聊天命令时，请按当前会话规则添加唤醒前缀。")
     if any(entry.invocation == "registered_tool" for entry in entries):
         lines.append("模型工具能否调用，取决于当前会话实际加载的模型工具。")
-    hint = f"注册名：{source or 'general'}\n翻页：{help_trigger} {index} <页码>"
+    hint = f"翻页：{help_trigger} {index} <页码>"
     return page_text(f"{label} · 指令帮助", lines, page, hint)
