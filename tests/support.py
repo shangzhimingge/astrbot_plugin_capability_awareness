@@ -106,6 +106,8 @@ class Event:
         self.plugins_name = None
         self.extra = {}
         self.platform = "aiocqhttp"
+        self.stopped = False
+        self.result = None
 
     def is_admin(self):
         return self.admin
@@ -130,6 +132,15 @@ class Event:
 
     def plain_result(self, text):
         return FakeMessageResult(text)
+
+    def set_result(self, result):
+        self.result = result
+
+    def is_stopped(self):
+        return self.stopped or (self.result is not None and self.result.stopped)
+
+    def stop_event(self):
+        self.stopped = True
 
     send = forbidden
     request_llm = forbidden

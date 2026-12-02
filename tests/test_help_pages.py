@@ -114,7 +114,7 @@ class HelpPageTests(unittest.TestCase):
         result = [r async for r in self.plugin.send_public_help(event)]
         self.assertEqual(len(result), 1)
         self.assertFalse(result[0].markdown)
-        self.assertTrue(result[0].stopped)
+        self.assertTrue(event.is_stopped())
         self.assertIn("虚断功能指南", result[0].text)
         self.assertIn("大学课表", result[0].text)
 
@@ -139,6 +139,28 @@ class HelpPageTests(unittest.TestCase):
         event.message_str = "虚断菜单帮我写代码"
         self.assertFalse(filter_.filter(event, {}))
         self.assertEqual([r async for r in self.plugin.send_public_help(event)], [])
+
+    @run_without_io
+    async def test_help_reply_runs_output_decoration_before_stopping_handlers(self):
+        snap = await self.snapshot()
+        self.assertEqual((await self.publish(snap))[0], 200)
+
+        for trigger, expected in (("虚断菜单", "大学课表"), ("虚断帮助 大学课表", "本周课表")):
+            with self.subTest(trigger=trigger):
+                event = Event(group=True)
+                event.message_str = trigger
+                replies = self.plugin.send_public_help(event)
+                result = await anext(replies)
+                event.set_result(result)
+                # AstrBot checks the stop flag before entering decoration and sending.
+                self.assertFalse(event.is_stopped())
+                self.assertIn(expected, result.text)
+
+                # AstrBot clears the result after sending, before resuming the handler.
+                event.set_result(None)
+                with self.assertRaises(StopAsyncIteration):
+                    await anext(replies)
+                self.assertTrue(event.is_stopped())
 
     @run_without_io
     async def test_write_and_generation_validate_draft_and_revision(self):
