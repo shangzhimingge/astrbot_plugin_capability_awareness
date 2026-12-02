@@ -112,9 +112,14 @@
           <div class="settings-grid help-fields">
             <label>AI 模型 <select id="help-provider"><option value="">请选择模型</option></select></label>
             <label>列表标题 <input id="help-title" type="text" maxlength="60" required></label>
-            <label>列表触发词 <input id="help-list-trigger" type="text" maxlength="48" required></label>
-            <label>指令帮助触发词 <input id="help-page-trigger" type="text" maxlength="48" required></label>
+            <label>列表触发词
+              <textarea id="help-list-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
+            </label>
+            <label>指令帮助触发词
+              <textarea id="help-page-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
+            </label>
           </div>
+          <p id="help-trigger-format" class="help-example">每行一个触发词，也可用逗号或顿号分隔。两组可共用同一触发词。</p>
           <p id="help-example" class="help-example"></p>
         </section>
 

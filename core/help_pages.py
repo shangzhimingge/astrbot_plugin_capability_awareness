@@ -10,6 +10,8 @@ from .sanitizer import command_path, reviewed_text
 HELP_KEY = "help_pages"
 TEXT_LIMIT = 240
 LABEL_LIMIT = 16
+TRIGGER_LIMIT = 20
+TRIGGER_LENGTH = 48
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _INTERNAL_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+", re.I)
@@ -19,6 +21,7 @@ _GENERIC_NAME = re.compile(r"(?:AstrBot\s*)?(?:插件|Plugin)|AstrBot|README|项
 DEFAULT_TITLE = "功能列表"
 DEFAULT_LIST = "功能列表"
 DEFAULT_HELP = "功能帮助"
+_LIST_PAGE = re.compile(r"第\s*([0-9]{1,4})\s*页")
 
 KIND_LABELS = {
     "plugin": "简介",
@@ -37,6 +40,12 @@ class HelpGroup(NamedTuple):
     overview: tuple[str, ...] = ()
 
 
+class HelpMatch(NamedTuple):
+    kind: str
+    arg: str
+    trigger: str
+
+
 def read_help(config):
     raw = config.get(HELP_KEY) if isinstance(config, Mapping) else None
     raw = raw if isinstance(raw, dict) else {}
@@ -46,8 +55,8 @@ def read_help(config):
         "published": raw.get("published") is True,
         "title": reviewed_text(raw.get("title"), 60) or DEFAULT_TITLE,
         "provider_id": raw.get("provider_id") if type(raw.get("provider_id")) is str else "",
-        "list_trigger": trigger_text(raw.get("list_trigger")) or DEFAULT_LIST,
-        "help_trigger": trigger_text(raw.get("help_trigger")) or DEFAULT_HELP,
+        "list_triggers": trigger_words(raw.get("list_triggers", raw.get("list_trigger"))) or [DEFAULT_LIST],
+        "help_triggers": trigger_words(raw.get("help_triggers", raw.get("help_trigger"))) or [DEFAULT_HELP],
         "labels": {
             source: name for source, text in list(labels.items())[:4096]
             if type(source) is str and len(source) <= 96 and (name := short_name(text, source))
@@ -111,24 +120,44 @@ def group_name(group, labels):
     return FALLBACK_NAME
 
 
-def trigger_text(value):
-    if type(value) is not str or len(value) > 48:
-        return ""
-    return command_path(" ".join(value.split()))
+def trigger_words(value):
+    # Accept the old single string as well as a list of aliases.
+    if type(value) is str and len(value) <= TRIGGER_LIMIT * (TRIGGER_LENGTH + 1):
+        value = [part for part in re.split(r"[\r\n,，、]+", value) if part.strip()]
+    if type(value) is not list or not 1 <= len(value) <= TRIGGER_LIMIT:
+        return []
+    result = {}
+    for raw in value:
+        if type(raw) is not str or len(raw) > TRIGGER_LENGTH:
+            return []
+        phrase = command_path(" ".join(raw.split()))
+        if not phrase:
+            return []
+        result.setdefault(phrase.casefold(), phrase)
+    return list(result.values())
 
 
 def trigger_match(message, draft):
     if not draft["published"] or type(message) is not str or len(message) > 240:
         return None
     words = message.split()
-    for kind, setting in (("list", "list_trigger"), ("help", "help_trigger")):
-        trigger = draft[setting]
-        count = len(trigger.split())
-        if " ".join(words[:count]).casefold() != trigger.casefold():
+    list_triggers = {item.casefold(): item for item in draft["list_triggers"]}
+    help_triggers = {item.casefold(): item for item in draft["help_triggers"]}
+    for count in range(len(words), 0, -1):
+        prefix = " ".join(words[:count]).casefold()
+        list_trigger, help_trigger = list_triggers.get(prefix), help_triggers.get(prefix)
+        if not (list_trigger or help_trigger):
             continue
         arg = " ".join(words[count:])
-        if kind == "help" or not arg or page_number(arg) is not None:
-            return kind, arg
+        if list_trigger:
+            explicit_page = _LIST_PAGE.fullmatch(arg)
+            if explicit_page and (page := page_number(explicit_page[1])):
+                return HelpMatch("list", str(page), list_trigger)
+            if not arg or (not help_trigger and page_number(arg) is not None):
+                return HelpMatch("list", arg, list_trigger)
+        if help_trigger:
+            return HelpMatch("help", arg, help_trigger)
+        return None
     return None
 
 
@@ -160,8 +189,10 @@ def page_text(heading, lines, page, hint):
 
 
 def help_reply(groups, draft, match, description_limit=None):
-    kind, arg = match
-    help_trigger = draft["help_trigger"]
+    kind, arg, trigger = match
+    list_triggers, help_triggers = draft["list_triggers"], draft["help_triggers"]
+    list_trigger = next((item for item in list_triggers if item.casefold() == trigger.casefold()), list_triggers[0])
+    help_trigger = next((item for item in help_triggers if item.casefold() == trigger.casefold()), help_triggers[0])
     labels = draft.get("labels", {})
 
     def note(entry):
@@ -169,11 +200,12 @@ def help_reply(groups, draft, match, description_limit=None):
         return description[:description_limit]
 
     def matching_groups(value):
+        if index := page_number(value):
+            return [(index, groups[index - 1])] if index <= len(groups) else []
         key = value.casefold()
         return [
             (index, group) for index, group in enumerate(groups, 1)
-            if key in {str(index), group.source.casefold() or "general", group.label.casefold(),
-                       group_name(group, labels).casefold()}
+            if key in {group.source.casefold() or "general", group.label.casefold(), group_name(group, labels).casefold()}
         ]
 
     if not groups:
@@ -181,11 +213,13 @@ def help_reply(groups, draft, match, description_limit=None):
 
     if kind == "list":
         lines = [f"{i}. {group_name(group, labels)}" for i, group in enumerate(groups, 1)]
-        hint = f"查看帮助：{help_trigger} <编号或功能名>\n翻页：{draft['list_trigger']} <页码>"
+        shared = any(item.casefold() == list_trigger.casefold() for item in help_triggers)
+        page_hint = "第<页码>页" if shared else "<页码>"
+        hint = f"查看帮助：{help_trigger} <编号或功能名>\n翻页：{list_trigger} {page_hint}"
         return page_text(draft["title"], lines, page_number(arg) or 1, hint)
 
     if not arg:
-        return f"用法：{help_trigger} <编号或功能名> [页码]\n查看编号：{draft['list_trigger']}"
+        return f"用法：{help_trigger} <编号或功能名> [页码]\n查看编号：{list_trigger}"
     matches = matching_groups(arg)
     page = 1
     if not matches:
@@ -195,7 +229,7 @@ def help_reply(groups, draft, match, description_limit=None):
             matches = matching_groups(target)
     if len(matches) != 1:
         message = "有重名的功能，请使用编号。" if matches else "当前会话没有可查看的对应帮助。"
-        return f"{message}\n查看列表：{draft['list_trigger']}"
+        return f"{message}\n查看列表：{list_trigger}"
 
     index, group = matches[0]
     label = group_name(group, labels)

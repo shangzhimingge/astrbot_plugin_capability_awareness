@@ -5,7 +5,8 @@ import json
 
 from .dashboard import DashboardError, revision
 from .help_pages import (
-    FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, TEXT_LIMIT, group_name, read_help, short_name, trigger_text,
+    FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
+    group_name, read_help, short_name, trigger_words,
 )
 from .sanitizer import reviewed_text
 
@@ -172,18 +173,26 @@ class HelpDashboard:
         if not isinstance(payload, dict) or set(payload) != {"revision", "draft"}:
             raise DashboardError("帮助配置的请求格式无效。")
         draft = payload["draft"]
-        required = {"title", "provider_id", "list_trigger", "help_trigger", "descriptions"}
-        if not isinstance(draft, dict) or not required <= draft.keys() <= required | {"labels"}:
+        if not isinstance(draft, dict):
+            raise DashboardError("帮助草稿格式无效。")
+        list_key, help_key = (
+            ("list_triggers", "help_triggers") if "list_triggers" in draft or "help_triggers" in draft
+            else ("list_trigger", "help_trigger")
+        )
+        required = {"title", "provider_id", "descriptions", list_key, help_key}
+        if not required <= draft.keys() <= required | {"labels"}:
             raise DashboardError("帮助草稿格式无效。")
 
         title = reviewed_text(draft["title"], 60)
-        list_trigger = trigger_text(draft["list_trigger"])
-        help_trigger = trigger_text(draft["help_trigger"])
-        if not title or not list_trigger or not help_trigger:
-            raise DashboardError("请填写列表标题和两种触发词。触发词请省略唤醒前缀。")
-        left, right = list_trigger.casefold(), help_trigger.casefold()
-        if left == right or left.startswith(right + " ") or right.startswith(left + " "):
-            raise DashboardError("列表和帮助的触发词须不同，且不能互为命令前缀。")
+        if not title:
+            raise DashboardError("请填写列表标题。")
+        list_triggers = trigger_words(draft[list_key])
+        help_triggers = trigger_words(draft[help_key])
+        if not list_triggers or not help_triggers:
+            raise DashboardError(
+                f"每类至少设置 1 个触发词，最多 {TRIGGER_LIMIT} 个，每个最多 {TRIGGER_LENGTH} 字。"
+                "仅使用文字、数字、空格、下划线或连字符，省略唤醒前缀。"
+            )
 
         data = await self.validated_snapshot(payload)
         provider_id = draft["provider_id"]
@@ -229,7 +238,8 @@ class HelpDashboard:
         try:
             config.save_config({HELP_KEY: {
                 "published": True, "title": title, "provider_id": provider_id,
-                "list_trigger": list_trigger, "help_trigger": help_trigger, "descriptions": notes, "labels": names,
+                "list_triggers": list_triggers, "help_triggers": help_triggers,
+                "descriptions": notes, "labels": names,
             }})
         except Exception as exc:
             if previous is None:

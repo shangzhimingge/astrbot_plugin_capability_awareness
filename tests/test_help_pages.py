@@ -63,8 +63,8 @@ class HelpPageTests(unittest.TestCase):
         draft = {
             "title": "虚断功能指南",
             "provider_id": "chat-test",
-            "list_trigger": "虚断菜单",
-            "help_trigger": "虚断帮助",
+            "list_triggers": ["虚断菜单"],
+            "help_triggers": ["虚断帮助"],
             "descriptions": {
                 f"command:{self.course.name}:本周课表": "查询此周的课程安排",
             },
@@ -165,7 +165,9 @@ class HelpPageTests(unittest.TestCase):
     @run_without_io
     async def test_write_and_generation_validate_draft_and_revision(self):
         snap = await self.snapshot()
-        self.assertEqual((await self.publish(snap, help_trigger="虚断菜单"))[0], 400)
+        for triggers in ([], ["/帮助"], ["字" * 49], ["帮助"] * 21, [None]):
+            with self.subTest(triggers=triggers):
+                self.assertEqual((await self.publish(snap, help_triggers=triggers))[0], 400)
         self.assertEqual((await self.publish(snap, descriptions={"command:private:secret": "填入说明"}))[0], 400)
         self.assertEqual((await self.publish(snap, descriptions={
             f"plugin:{self.course.name}": "https://private.example",
@@ -181,6 +183,82 @@ class HelpPageTests(unittest.TestCase):
         self.main.request.username = None
         self.assertEqual((await self.plugin.get_help())[0], 401)
         self.assertEqual((await self.plugin.generate_help())[0], 401)
+
+    @run_without_io
+    async def test_publish_shared_aliases_and_route_list_and_help(self):
+        snap = await self.snapshot()
+        code, saved = await self.publish(
+            snap, list_triggers=["帮助", "菜单", "Menu", "menu"],
+            help_triggers=["帮助", "指令帮助"],
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(saved["draft"]["list_triggers"], ["帮助", "菜单", "Menu"])
+        self.assertEqual(saved["draft"]["help_triggers"], ["帮助", "指令帮助"])
+        self.assertEqual(self.config["help_pages"]["list_triggers"], ["帮助", "菜单", "Menu"])
+        course_index = next(
+            index for index, group in enumerate(saved["groups"], 1) if group["source"] == self.course.name
+        )
+        cases = (
+            ("帮助", "虚断功能指南"),
+            ("帮助", "翻页：帮助 第<页码>页"),
+            ("菜单", "翻页：菜单 <页码>"),
+            ("MENU", "虚断功能指南"),
+            ("帮助 大学课表", "大学课表 · 指令帮助"),
+            (f"帮助 {course_index}", "大学课表 · 指令帮助"),
+            (f"指令帮助 {course_index}", f"翻页：指令帮助 {course_index} <页码>"),
+            ("帮助 第2页", "没有第 2 页"),
+            ("菜单 2", "没有第 2 页"),
+            (f"帮助 {course_index} 3", "没有第 3 页"),
+            ("指令帮助", "用法：指令帮助"),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text, expected=expected):
+                event = Event(group=True)
+                event.message_str = text
+                filter_ = self.decorators.message_filters["send_public_help"]
+                self.assertTrue(filter_.filter(event, {}))
+                result = [item async for item in self.plugin.send_public_help(event)]
+                self.assertEqual(len(result), 1)
+                self.assertIn(expected, result[0].text)
+
+        self.assertEqual(self.context.generation_calls, [])
+
+    @run_without_io
+    async def test_legacy_trigger_configuration_and_publish_payload(self):
+        self.config["help_pages"] = {
+            "published": True, "list_trigger": "旧菜单", "help_trigger": "旧指令",
+        }
+        self.plugin._apply_config()
+        snap = await self.snapshot()
+        self.assertEqual(snap["draft"]["list_triggers"], ["旧菜单"])
+        self.assertEqual(snap["draft"]["help_triggers"], ["旧指令"])
+        self.main.request.payload = {
+            "revision": snap["revision"],
+            "draft": {
+                "title": "功能列表", "provider_id": "", "descriptions": {},
+                "list_trigger": "旧菜单", "help_trigger": "旧指令",
+            },
+        }
+        code, saved = await self.plugin.publish_help()
+        self.assertEqual(code, 200)
+        self.assertEqual(saved["draft"]["help_triggers"], ["旧指令"])
+
+    def test_longest_alias_wins_and_shared_list_pagination(self):
+        draft = help_pages.read_help({"help_pages": {
+            "published": True,
+            "list_triggers": "帮助，菜单、List\n机器人 帮助",
+            "help_triggers": ["帮助", "机器人"],
+        }})
+        self.assertEqual(draft["list_triggers"], ["帮助", "菜单", "List", "机器人 帮助"])
+        self.assertEqual(help_pages.trigger_match("机器人   帮助", draft), ("list", "", "机器人 帮助"))
+        self.assertEqual(help_pages.trigger_match("机器人  例子", draft), ("help", "例子", "机器人"))
+        self.assertIsNone(help_pages.trigger_match("机器人 帮助 查询", draft))
+        self.assertIsNone(help_pages.trigger_match("麻烦帮助", draft))
+        self.assertEqual(help_pages.trigger_match("帮助 2", draft), ("help", "2", "帮助"))
+        match = help_pages.trigger_match("帮助 第 2 页", draft)
+        self.assertEqual(match, ("list", "2", "帮助"))
+        groups = [help_pages.HelpGroup(f"course{i}", f"大学课表测试条目{i}", []) for i in range(150)]
+        self.assertIn("功能列表（2/", help_pages.help_reply(groups, draft, match))
 
     @run_without_io
     async def test_short_function_names_are_used_in_lists_and_help(self):
@@ -279,7 +357,7 @@ class HelpPageTests(unittest.TestCase):
         draft = help_pages.read_help({"help_pages": {"published": True}})
         self.assertIsNone(help_pages.trigger_match("讨论功能列表", draft))
         self.assertIsNone(help_pages.trigger_match("功能列表 写代码", draft))
-        self.assertEqual(help_pages.trigger_match(" 功能列表  2 ", draft), ("list", "2"))
+        self.assertEqual(help_pages.trigger_match(" 功能列表  2 ", draft), ("list", "2", "功能列表"))
         long_lines = ["甲" * 640, "乙" * 640, "丙" * 640]
         self.assertIn("第 4 页", help_pages.page_text("列表", long_lines, 4, "提示"))
         self.assertIn("（2/3）", help_pages.page_text("列表", long_lines, 2, "提示"))

@@ -59,11 +59,19 @@ function renderGroupOptions() {
   previewSelect.value = preview === "list" || (preview !== "" && data.groups[Number(preview)]) ? preview : "list";
 }
 
+function triggerWords(field) {
+  return field.value.split(/[\r\n,，、]+/u).map(word => word.trim().replace(/\s+/gu, " ")).filter(Boolean);
+}
+
 function renderPreview() {
   const groups = data.groups;
-  const listWord = listTrigger.value || "功能列表";
-  const helpWord = pageTrigger.value || "功能帮助";
-  get("help-example").textContent = "聊天触发示例：" + listWord + "　｜　" + helpWord + " 1";
+  const listWords = triggerWords(listTrigger);
+  const helpWords = triggerWords(pageTrigger);
+  const listWord = listWords[0] || "功能列表";
+  const shared = helpWords.find(word => word.toLowerCase() === listWord.toLowerCase());
+  const helpWord = shared || helpWords[0] || "功能帮助";
+  const listPage = shared ? "第2页" : "2";
+  get("help-example").textContent = "聊天触发示例：" + listWord + "　｜　" + helpWord + " 1　｜　" + listWord + " " + listPage;
   if (!groups.length) {
     get("help-preview").textContent = "当前公开目录为空。请先保存公开范围。";
     return;
@@ -74,7 +82,8 @@ function renderPreview() {
     for (const [i, group] of groups.entries()) {
       lines.push((i + 1) + ". " + groupName(group));
     }
-    lines.push("", "查看帮助：" + helpWord + " <编号或功能名>");
+    lines.push("", "查看帮助：" + helpWord + " <编号或功能名>",
+      "翻页：" + listWord + (shared ? " 第<页码>页" : " <页码>"));
   } else {
     const index = Number(previewSelect.value);
     const group = groups[index];
@@ -153,8 +162,8 @@ function applySnapshot(snapshot) {
   }
   provider.value = selected;
   title.value = data.draft.title;
-  listTrigger.value = data.draft.list_trigger;
-  pageTrigger.value = data.draft.help_trigger;
+  listTrigger.value = data.draft.list_triggers.join("\n");
+  pageTrigger.value = data.draft.help_triggers.join("\n");
   renderGroupOptions();
   const previousIndex = data.groups.findIndex(group => group.source === previousSource);
   if (previousIndex >= 0) draftSelect.value = String(previousIndex);
@@ -266,8 +275,8 @@ form.addEventListener("submit", async event => {
     applySnapshot(await bridge.apiPost("help", {
       revision: data.revision,
       draft: {
-        title: title.value, provider_id: provider.value, list_trigger: listTrigger.value,
-        help_trigger: pageTrigger.value, descriptions: notes,
+        title: title.value, provider_id: provider.value, list_triggers: triggerWords(listTrigger),
+        help_triggers: triggerWords(pageTrigger), descriptions: notes,
         labels: Object.fromEntries(Object.entries(names).map(([source, name]) => [source, name.trim()])),
       },
     }));

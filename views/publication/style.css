@@ -101,7 +101,7 @@ td.choices, th:nth-child(n + 3) { text-align: center; }
 .help-fields { padding: 0 20px 10px; }
 .help-fields label, .preview-control { display: grid; gap: 5px; min-width: 0; }
 .help-fields label { align-items: initial; }
-.help-fields input, .help-fields select, .preview-control select, .help-note {
+.help-fields input, .help-fields select, .help-fields textarea, .preview-control select, .help-note {
   width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--line);
   border-radius: 8px; color: var(--text); background: var(--surface); font: inherit;
 }
@@ -113,5 +113,5 @@ td.choices, th:nth-child(n + 3) { text-align: center; }
 #help-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 34rem; overflow: auto; background: var(--soft); padding: 12px; border-radius: 8px; }
 #help-draft-entries { display: grid; gap: 10px; max-height: 34rem; overflow: auto; padding: 1px 5px; }
 .help-entry { display: grid; gap: 6px; overflow-wrap: anywhere; }
-.help-note { resize: vertical; }
+.help-fields textarea, .help-note { resize: vertical; }
 @media (max-width: 760px) { .help-layout { grid-template-columns: 1fr; } }
