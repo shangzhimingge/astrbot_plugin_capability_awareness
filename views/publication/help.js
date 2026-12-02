@@ -14,6 +14,11 @@ const generate = get("help-generate");
 const publish = get("help-publish");
 const fields = [provider, title, listTrigger, pageTrigger];
 const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
+const helpSections = [
+  ["聊天命令", ["command", "command_group"]],
+  ["模型工具", ["tool"]],
+  ["补充能力", ["manual"]],
+];
 
 let data = null;
 let notes = {};
@@ -87,16 +92,22 @@ function renderPreview() {
   } else {
     const index = Number(previewSelect.value);
     const group = groups[index];
-    lines = [groupName(group) + " · 指令帮助", ""];
-    for (const entry of group.entries) {
-      lines.push(entry.kind === "plugin" ? description(entry) : "• " + labelFor(entry) + " " + entry.name + " · " + description(entry));
+    const body = group.entries.filter(entry => entry.kind === "plugin").map(description).filter(Boolean);
+    for (const [section, kinds] of helpSections) {
+      const entries = group.entries.filter(entry => kinds.includes(entry.kind));
+      if (!entries.length) continue;
+      if (body.length) body.push("");
+      body.push(section);
+      for (const entry of entries) {
+        const note = description(entry);
+        body.push("• " + entry.name + (note ? " — " + note : ""));
+      }
     }
+    if (!body.length) body.push("暂无帮助说明。");
     if (group.entries.some(entry => entry.invocation === "chat_command")) {
-      lines.push("输入聊天命令时，请按当前会话规则添加唤醒前缀。");
+      body.push("", "发送命令时按当前会话规则添加唤醒前缀。");
     }
-    if (group.entries.some(entry => entry.invocation === "registered_tool")) {
-      lines.push("模型工具能否调用，取决于当前会话实际加载的模型工具。");
-    }
+    lines = [groupName(group) + " · 指令帮助", "", ...body];
     lines.push("", "翻页：" + helpWord + " " + (index + 1) + " <页码>");
   }
   get("help-preview").textContent = lines.join("\n");

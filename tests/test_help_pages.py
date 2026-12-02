@@ -75,6 +75,8 @@ class HelpPageTests(unittest.TestCase):
 
     @run_without_io
     async def test_generation_uses_selected_model_and_only_public_catalog(self):
+        self.config["reviewed_descriptions"] = [{"id": f"plugin:{self.own.name}", "description": self.own.desc}]
+        self.plugin._apply_config()
         snap = await self.snapshot()
         self.assertEqual(snap["providers"], [{"id": "chat-test", "model": "Test Model"}])
         self.context.generate_text = json.dumps({"1": "能力查询说明", "2": "https://private.example", "999": "不存在"})
@@ -97,6 +99,54 @@ class HelpPageTests(unittest.TestCase):
         self.assertNotIn("维护课表", supplied)
         self.assertNotIn("special_update", supplied)
         self.assertNotIn("私有命令", supplied)
+
+    @run_without_io
+    async def test_generates_documented_help_for_already_named_plugin(self):
+        snap = await self.snapshot()
+        self.context.generate_text = json.dumps({
+            "2": {"description": "已登记的 AstrBot 插件，用于查看大学课程安排。"},
+            "3": {"description": "批量导入课程。"},
+            "4": {"description": "用于本周课表的聊天命令。"},
+        })
+        doc = AsyncMock(return_value=(
+            ("用于查看大学课程安排。",),
+            {"本周课表": "查看本周课程的时间和上课地点。"},
+        ))
+        self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
+        with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+            with patch.object(self.plugin._adapter, "help_documentation", doc):
+                code, drafted = await self.plugin.generate_help()
+        self.assertEqual(code, 200)
+        doc.assert_any_await(self.course, {"本周课表"}, True)
+        self.assertEqual(len(doc.await_args_list), 2)
+        rows = {row["name"]: row for row in json.loads(self.context.generation_calls[-1]["prompt"])}
+        self.assertIn("查看本周课程的时间和上课地点。", rows["本周课表"]["documentation"])
+        self.assertNotIn("documentation", rows["lookup_schedule"])
+        self.assertNotIn("维护课表", rows)
+        self.assertNotIn("私有命令", rows)
+        self.assertEqual(drafted["descriptions"][f"command:{self.course.name}:本周课表"], "查看本周课程的时间和上课地点。")
+        self.assertNotIn(f"tool:{self.course.name}:lookup_schedule", drafted["descriptions"])
+
+    @run_without_io
+    async def test_existing_help_page_removes_boilerplate_without_regenerating(self):
+        self.config["help_pages"] = {
+            "published": True,
+            "descriptions": {
+                f"plugin:{self.course.name}": "已登记的 AstrBot 插件，用于查看大学课程安排。",
+                f"command:{self.course.name}:本周课表": "与本周课表相关的聊天命令。",
+            },
+        }
+        self.plugin._apply_config()
+        event = Event(group=True)
+        event.message_str = "功能帮助 大学课表"
+        result = await anext(self.plugin.send_public_help(event))
+        self.assertIn("用于查看大学课程安排。", result.text)
+        self.assertIn("聊天命令\n• 本周课表\n", result.text)
+        self.assertNotIn("已登记", result.text)
+        self.assertNotIn("相关", result.text)
+        self.assertNotIn("本周课表 —", result.text)
+        snap = await self.snapshot()
+        self.assertNotIn(f"command:{self.course.name}:本周课表", snap["draft"]["descriptions"])
 
     @run_without_io
     async def test_publication_and_chat_trigger_recheck_session_permissions(self):
@@ -122,7 +172,7 @@ class HelpPageTests(unittest.TestCase):
         result = [r async for r in self.plugin.send_public_help(event)]
         self.assertIn("本周课表", result[0].text)
         self.assertIn("查询此周的课程安排", result[0].text)
-        self.assertIn("模型工具 lookup_schedule", result[0].text)
+        self.assertIn("模型工具\n• lookup_schedule", result[0].text)
         self.assertNotIn("维护课表", result[0].text)
         self.assertNotIn("special_update", result[0].text)
 
@@ -317,23 +367,21 @@ class HelpPageTests(unittest.TestCase):
                 code, draft = await self.plugin.generate_help()
             self.assertEqual(code, 200)
             self.assertEqual(draft["labels"], {})
-            rows = json.loads(self.context.generation_calls[-1]["prompt"])
-            found = [row for row in rows if "readme" in row]
-            self.assertEqual(len(found), 1)
-            self.assertEqual(found[0]["plugin"], "大学课表")
-            self.assertIn("查询大学课程安排。", found[0]["readme"])
 
             self.config["public_entries"].remove(f"plugin:{self.course.name}")
             self.plugin._apply_config()
             snap = await self.snapshot()
             course = next(group for group in snap["groups"] if group["source"] == self.course.name)
             self.assertEqual(course["display_name"], "大学课表")
-            self.assertEqual(course["readme"], [])
             self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
+            doc = AsyncMock(return_value=((), {"本周课表": "查看本周课程。"}))
             with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
-                code, _ = await self.plugin.generate_help()
+                with patch.object(self.plugin._adapter, "help_documentation", doc):
+                    code, _ = await self.plugin.generate_help()
             self.assertEqual(code, 200)
-            self.assertTrue(all("readme" not in row for row in json.loads(self.context.generation_calls[-1]["prompt"])))
+            doc.assert_any_await(self.course, {"本周课表"}, False)
+            rows = json.loads(self.context.generation_calls[-1]["prompt"])
+            self.assertFalse(any(row["name"] == self.course.name for row in rows))
 
     def test_unknown_group_never_has_a_numbered_label(self):
         group = help_pages.HelpGroup("astrbot_plugin_example", "astrbot_plugin_example", [])
@@ -341,8 +389,9 @@ class HelpPageTests(unittest.TestCase):
 
     def test_generated_labels_are_used_only_for_the_corresponding_function(self):
         batch = [
-            {"id": "plugin:astrbot_plugin_example", "source": "astrbot_plugin_example", "public_features": ["课表"]},
-            {"id": "command:astrbot_plugin_example:查询", "source": "astrbot_plugin_example"},
+            {"id": "plugin:astrbot_plugin_example", "source": "astrbot_plugin_example", "public_features": ["课表"],
+             "description": "大学的课程安排"},
+            {"id": "command:astrbot_plugin_example:查询", "source": "astrbot_plugin_example", "description": "查询本周课程"},
             {"id": "plugin:astrbot_plugin_other", "source": "astrbot_plugin_other", "public_features": []},
         ]
         notes, labels = help_dashboard.parse_generated(json.dumps({

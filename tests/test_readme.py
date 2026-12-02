@@ -27,6 +27,43 @@ Token: sample
         self.assertEqual(overview, ("本插件用于查询城市天气。",))
         self.assertEqual(help_pages.documented_name(titles, overview, "astrbot_plugin_forecast"), "天气查询插件")
 
+    def test_documents_matching_paths_and_skips_unpublished_and_restricted_material(self):
+        fence = chr(96)
+        document = f"""# 海龟汤推理
+通过提问还原故事的真相。
+## 聊天命令
+| 功能 | 命令 | 说明 |
+| --- | --- | --- |
+| 游戏 | {fence}/汤{fence} <编号> | 开始一局，获得故事的初始线索。 |
+| 游戏 | /汤状态 | 查看当前谜题的进度。 |
+| 游戏 | /隐藏命令 | 非公开能力。 |
+| 游戏 | /查看 | 通过 https://private.example 查阅。 |
+- **{fence}/提示{fence}**：获得一条额外的线索。
+### 揭晓
+结束当前谜题并公布答案。
+## 配置
+### 命令
+- 查看：内部配置值。
+~~~sh
+- 查看：示例文件中的文字。
+~~~
+"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "turtle"
+            (root / "docs").mkdir(parents=True)
+            (root / "README.md").write_text(document, encoding="utf-8")
+            (root / "docs" / "commands.md").write_text("## 用法\n- 查看：重看当前故事的题面。\n", encoding="utf-8")
+            overview, notes = readme.plugin_help_evidence(
+                tmp, "turtle", {"汤", "提示", "揭晓", "查看"}, True,
+            )
+        self.assertEqual(overview, ("通过提问还原故事的真相。",))
+        self.assertEqual(notes, {
+            "汤": "开始一局,获得故事的初始线索。",
+            "提示": "获得一条额外的线索。",
+            "揭晓": "结束当前谜题并公布答案。",
+            "查看": "重看当前故事的题面。",
+        })
+
     def test_uses_chinese_readme_updates_cached_content_and_rejects_traversal(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp) / "plugins"

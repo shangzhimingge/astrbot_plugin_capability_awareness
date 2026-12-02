@@ -1,23 +1,34 @@
-"""Read a bounded, local plugin README and extract its opening title and overview."""
+"""Extract bounded help evidence from local plugin documentation."""
 
 import re
 from functools import lru_cache
 from pathlib import Path
 
-from .sanitizer import reviewed_text
+from .sanitizer import command_path, reviewed_text
 
 _LIMIT = 48 * 1024
 _READMES = (
     "README.zh-CN.md", "README_zh-CN.md", "README_zh.md", "README_CN.md",
     "README.md", "readme.md", "README.rst", "README.txt", "README",
 )
+_USAGE_FILES = (
+    "USAGE.md", "HELP.md", "COMMANDS.md", "使用说明.md", "docs/usage.md", "docs/help.md",
+    "docs/commands.md", "docs/使用说明.md", "docs/命令.md",
+)
+_RESTRICTED_SECTION = re.compile(
+    r"^[^\w]*(?:安装|部署|配置|权限|管理|更新|致谢|许可|installation|setup|configuration|admin|license|changelog)", re.I,
+)
+_COMMAND_COLUMNS = {"命令", "指令", "聊天命令", "用法", "触发词", "command", "usage"}
+_DESCRIPTION_COLUMNS = ("说明", "描述", "用途", "作用", "description", "功能")
+_USAGE_SEPARATOR = re.compile(r"\s*[：:]\s*|\s+[-—–]\s+")
+_USAGE_ARGUMENT = re.compile(r"(?:\s*(?:\[[^\[\]]+\]|<[^<>]+>|（[^（）]+）|\([^()]+\)))+$")
 _HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$")
 _SETEXT = re.compile(r"^\s*(?:={3,}|-{3,})\s*$")
 _LINK = re.compile(r"(?<!!)\[([^]\n]+)\]\([^()\n]+\)")
 _IMAGE = re.compile(r"!\[[^]\n]*\]\([^()\n]+\)")
 _HTML_TAG = re.compile(r"<[^>\n]+>")
 _INTRO_HEADING = re.compile(r"(?:插件)?(?:简介|介绍|概述|功能|主要功能)|about|overview|features|introduction", re.I)
-_STOP_HEADING = re.compile(r"安装|配置|使用|命令|指令|示例|部署|致谢|更新|许可|installation|usage|config|license|example", re.I)
+_STOP_HEADING = re.compile(r"安装|配置|使用|(?:聊天|常用)?命令|指令|示例|部署|致谢|更新|许可|installation|usage|commands?|config|license|example", re.I)
 
 
 def clean_line(value):
@@ -27,34 +38,41 @@ def clean_line(value):
     return reviewed_text(value.strip("#* \t"), 220)
 
 
-def extract_readme(text):
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    lines = text.splitlines()[:160]
-    title, overview = [], []
+def document_lines(text, limit):
+    text = re.sub(r"<!--.*?(?:-->|$)", "", text, flags=re.S)
     fence = None
-    in_overview = False
-    for index, row in enumerate(lines):
+    for row in text.splitlines()[:limit]:
         line = row.strip()
         if line.startswith((chr(96) * 3, "~~~")):
-            mark = line[0]
+            marker = line[0]
             if fence is None:
-                fence = mark
-            elif fence == mark:
+                fence = marker
+            elif fence == marker:
                 fence = None
             continue
-        if fence or not line or line.startswith((">", "|", "![", "[![", "<img", "<a ")):
+        if not fence and not line.startswith((">", "![", "[![", "<img", "<a ")):
+            yield line
+
+
+def extract_readme(text):
+    lines = list(document_lines(text, 160))
+    title, overview = [], []
+    in_overview = False
+    for index, line in enumerate(lines):
+        if not line or line.startswith("|"):
             continue
         heading = _HEADING.match(line)
         setext = index + 1 < len(lines) and _SETEXT.fullmatch(lines[index + 1])
         html_title = line.lower().startswith("<h1")
         if heading or setext or html_title:
-            value = clean_line(heading.group(2) if heading else line)
+            raw_title = heading[2] if heading else line
+            if (title or overview) and (_STOP_HEADING.match(raw_title) or _RESTRICTED_SECTION.match(raw_title)):
+                break
+            value = clean_line(raw_title)
             if not value:
                 continue
             if _INTRO_HEADING.fullmatch(value):
                 in_overview = True
-            elif _STOP_HEADING.match(value) and (title or overview):
-                break
             elif not title or (heading and len(heading.group(1)) == 1 and len(title) < 2):
                 title.append(value)
             continue
@@ -68,39 +86,117 @@ def extract_readme(text):
     return tuple(title), tuple(overview)
 
 
+def documented_commands(text, commands):
+    """Accept descriptions attached to exact published paths in rows, lists or headings."""
+    names = {name.casefold(): name for name in commands}
+    descriptions = {}
+    restricted_level = None
+    pending = ""
+    command_column, note_column = 0, 1
+    for line in document_lines(text, 800):
+        if len(descriptions) == len(names):
+            break
+        if not line:
+            continue
+        if heading := _HEADING.match(line):
+            level = len(heading[1])
+            if restricted_level is not None and level > restricted_level:
+                continue
+            restricted_level = level if _RESTRICTED_SECTION.match(heading[2]) else None
+            pending = ""
+            if restricted_level is not None:
+                continue
+            line = heading[2]
+        elif restricted_level is not None:
+            continue
+
+        if "|" in line:
+            cells = line.strip("|").split("|")
+            headings = [cell.strip().strip("*").casefold() for cell in cells]
+            path_index = next((i for i, cell in enumerate(headings) if cell in _COMMAND_COLUMNS), None)
+            note_index = next((headings.index(label) for label in _DESCRIPTION_COLUMNS if label in headings), None)
+            if path_index is not None and note_index is not None:
+                command_column, note_column = path_index, note_index
+                pending = ""
+                continue
+            if max(command_column, note_column) >= len(cells):
+                continue
+            parts = [cells[command_column], cells[note_column]]
+        else:
+            command_column, note_column = 0, 1
+            parts = _USAGE_SEPARATOR.split(line.lstrip("-*• "), maxsplit=1)
+
+        raw_name = parts[0].replace(chr(96), "").replace("**", "").strip().lstrip("/")
+        raw_name = _USAGE_ARGUMENT.sub("", raw_name)
+        path = command_path(" ".join(raw_name.split()))
+        if name := names.get(path.casefold()):
+            if len(parts) > 1:
+                if note := clean_line(parts[1]):
+                    descriptions.setdefault(name, note)
+                pending = ""
+            elif heading:
+                pending = name
+            continue
+        if pending:
+            if not line.startswith(("|", "-", "*", chr(96))) and (note := clean_line(line)):
+                descriptions.setdefault(pending, note)
+            pending = ""
+    return descriptions
+
+
 @lru_cache(maxsize=256)
 def _read(path, updated_ns, size):
     with path.open("rb") as stream:
         content = stream.read(_LIMIT)
     for encoding in ("utf-8-sig", "gb18030"):
         try:
-            return extract_readme(content.decode(encoding))
-        except UnicodeDecodeError:
-            continue
-    return extract_readme(content.decode("utf-8", errors="replace"))
+            return content.decode(encoding)
+        except UnicodeDecodeError as exc:
+            if exc.reason == "unexpected end of data" and exc.end == len(content):
+                return content[:exc.start].decode(encoding)
+    return content.decode("utf-8", errors="replace")
 
 
-def plugin_readme(base, directory):
+def _plugin_documents(base, directory, filenames):
     if (
         type(directory) is not str or not directory or directory in (".", "..")
         or any(char in directory for char in ("/", "\\", ":", "\0"))
     ):
-        return (), ()
+        return
     try:
         base = Path(base).resolve()
         root = base / directory
         if root.resolve() != root or not root.is_dir():
-            return (), ()
-        for filename in _READMES:
-            path = root / filename
-            if path.resolve() == path and path.is_file():
-                try:
-                    info = path.stat()
-                    titles, overview = _read(path, info.st_mtime_ns, info.st_size)
-                except OSError:
-                    continue
-                if titles or overview:
-                    return titles, overview
+            return
     except (OSError, ValueError, RuntimeError):
-        pass
+        return
+    for filename in filenames:
+        path = root / filename
+        try:
+            if path.resolve() == path and path.is_file():
+                info = path.stat()
+                yield _read(path, info.st_mtime_ns, info.st_size)
+        except (OSError, ValueError, RuntimeError):
+            continue
+
+
+def plugin_readme(base, directory):
+    for text in _plugin_documents(base, directory, _READMES):
+        titles, overview = extract_readme(text)
+        if titles or overview:
+            return titles, overview
     return (), ()
+
+
+def plugin_help_evidence(base, directory, commands, include_overview):
+    overview = ()
+    if include_overview:
+        _, overview = plugin_readme(base, directory)
+    descriptions = {}
+    if commands:
+        for text in _plugin_documents(base, directory, (*_READMES, *_USAGE_FILES)):
+            missing = commands - descriptions.keys()
+            descriptions.update(documented_commands(text, missing))
+            if descriptions.keys() >= commands:
+                break
+    return overview, descriptions

@@ -23,13 +23,13 @@ DEFAULT_LIST = "功能列表"
 DEFAULT_HELP = "功能帮助"
 _LIST_PAGE = re.compile(r"第\s*([0-9]{1,4})\s*页")
 
-KIND_LABELS = {
-    "plugin": "简介",
-    "command": "聊天命令",
-    "command_group": "命令组",
-    "tool": "模型工具",
-    "manual": "补充能力",
-}
+HELP_SECTIONS = (
+    ("聊天命令", ("command", "command_group")),
+    ("模型工具", ("tool",)),
+    ("补充能力", ("manual",)),
+)
+_STOCK_PLUGIN = re.compile(r"^(?:这是(?:一个)?\s*)?已(?:登记|注册)的\s*AstrBot\s*插件(?:[,.，。:：;；\s]+|$)", re.I)
+_STOCK_KIND = r"(?:已注册的\s*)?(?:AstrBot\s*插件|聊天命令(?:组)?|命令(?:组)?|指令|(?:LLM|模型)\s*工具|功能)"
 
 
 class HelpGroup(NamedTuple):
@@ -82,6 +82,18 @@ def short_name(value, source=""):
     if any(mark in name for mark in "。！？；!?;"):
         return ""
     return name
+
+
+def help_note(value, name=""):
+    text = _STOCK_PLUGIN.sub("", reviewed_text(value, TEXT_LIMIT)).strip()
+    brief = text.rstrip("。.!！;；").strip().casefold()
+    if not brief or brief == name.casefold() or re.fullmatch(_STOCK_KIND, brief, re.I):
+        return ""
+    if name:
+        item = rf"[「『\"]?{re.escape(name.casefold())}[」』\"]?"
+        if re.fullmatch(rf"(?:用于|用来|与|和|关于)?\s*{item}\s*(?:有关|相关)?\s*(?:的?\s*{_STOCK_KIND})?", brief, re.I):
+            return ""
+    return text
 
 
 def metadata_name(label, source):
@@ -196,7 +208,7 @@ def help_reply(groups, draft, match, description_limit=None):
     labels = draft.get("labels", {})
 
     def note(entry):
-        description = draft["descriptions"].get(entry.id) or entry.description
+        description = help_note(draft["descriptions"].get(entry.id), entry.name) or help_note(entry.description, entry.name)
         return description[:description_limit]
 
     def matching_groups(value):
@@ -234,21 +246,20 @@ def help_reply(groups, draft, match, description_limit=None):
     index, group = matches[0]
     label = group_name(group, labels)
     entries = group.entries
-    lines = []
-    for entry in entries:
-        description = note(entry)
-        if entry.kind == "plugin":
-            lines.append(description)
-            continue
-        label_kind = (
-            "模型工具" if entry.invocation == "registered_tool"
-            else "聊天命令" if entry.invocation == "chat_command"
-            else KIND_LABELS.get(entry.kind, "能力")
-        )
-        lines.append(f"• {label_kind} {entry.name} · {description}")
+    lines = [text for entry in entries if entry.kind == "plugin" and (text := note(entry))]
+    for heading, kinds in HELP_SECTIONS:
+        items = []
+        for entry in entries:
+            if entry.kind in kinds:
+                description = note(entry)
+                items.append(f"• {entry.name} — {description}" if description else f"• {entry.name}")
+        if items:
+            if lines:
+                lines.append("")
+            lines.extend([f"{heading}\n{items[0]}", *items[1:]])
+    if not lines:
+        lines.append("暂无帮助说明。")
     if any(entry.invocation == "chat_command" for entry in entries):
-        lines.append("输入聊天命令时，请按当前会话规则添加唤醒前缀。")
-    if any(entry.invocation == "registered_tool" for entry in entries):
-        lines.append("模型工具能否调用，取决于当前会话实际加载的模型工具。")
+        lines.extend(["", "发送命令时按当前会话规则添加唤醒前缀。"])
     hint = f"翻页：{help_trigger} {index} <页码>"
     return page_text(f"{label} · 指令帮助", lines, page, hint)

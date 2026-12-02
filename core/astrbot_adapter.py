@@ -20,7 +20,7 @@ except ImportError:  # AstrBot 4.29 stores the settings in legacy preferences.
     resource_settings = None
 
 from .permissions import Access
-from .readme import plugin_readme
+from .readme import plugin_help_evidence, plugin_readme
 
 _REQUEST_KEY = "_capability_awareness_request"
 
@@ -55,12 +55,19 @@ class AstrBotAdapter:
         return tuple(self.context.get_llm_tool_manager().func_list)
 
     @staticmethod
-    async def documentation(metadata):
-        directory = getattr(metadata, "root_dir_name", None)
-        if not directory:
-            return (), ()
+    def _documentation_root(metadata):
         base = get_astrbot_builtin_plugin_path() if metadata.reserved else get_astrbot_plugin_path()
-        return await asyncio.to_thread(plugin_readme, base, directory)
+        return base, getattr(metadata, "root_dir_name", None)
+
+    async def documentation(self, metadata):
+        base, directory = self._documentation_root(metadata)
+        return await asyncio.to_thread(plugin_readme, base, directory) if directory else ((), ())
+
+    async def help_documentation(self, metadata, commands, include_overview):
+        base, directory = self._documentation_root(metadata)
+        if not directory:
+            return (), {}
+        return await asyncio.to_thread(plugin_help_evidence, base, directory, commands, include_overview)
 
     @staticmethod
     def commands():
