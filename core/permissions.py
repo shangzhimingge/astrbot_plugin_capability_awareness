@@ -17,6 +17,7 @@ class Access:
     builtin_commands_disabled: bool
     command_context_known: bool
     event: object = field(repr=False)
+    tool_source_permissions: Mapping = field(default_factory=dict)
 
     def plugin_state(self, name, activated, platforms=(), reserved=False):
         if not activated:
@@ -31,16 +32,16 @@ class Access:
             return "blocked"
         return "available"
 
-    def tool_permission(self, name):
+    def tool_permission(self, name, module=None):
         if self.tool_permissions is None:
             return "unknown"
-        permission = self.tool_permissions.get(name, "member")
+        permission = self.tool_source_permissions.get((name, module), self.tool_permissions.get(name, "member"))
         return permission if permission in ("member", "admin") else "unknown"
 
     def can_query(self, settings, name, own_plugin):
         if own_plugin is None or self.plugin_state(PLUGIN_NAME, own_plugin.active) != "available":
             return False
-        permission = self.tool_permission(name)
+        permission = self.tool_permission(name, own_plugin.metadata.module_path)
         return (settings.allow_public_query or self.operator) and (
             permission == "member" or (permission == "admin" and self.operator)
         )

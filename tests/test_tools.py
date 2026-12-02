@@ -1,6 +1,7 @@
 import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from .support import (
     CommandFilter,
@@ -99,6 +100,32 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(len(self.request.func_tool.tools), 3)
         self.assertEqual((await self.details("install_plugin"))["status"], "not_found")
         self.assertEqual((await self.details("special_update"))["status"], "not_found")
+
+    @run_without_io
+    async def test_430_resource_permissions_and_session_disables_are_respected(self):
+        self.context.config["disabled_plugins"] = [self.course.name]
+        self.prefs.broken_session = self.prefs.broken_permissions = True
+        own_query = tool("bot_list_capabilities", self.own)
+        same_name = tool(self.draw.name, self.course, active=False)
+        self.context.tools.extend([same_name, own_query])
+        key = lambda item: f"{item.handler_module_path}:{item.name}"
+        restrictions = {key(self.admin_tool): {"permission": "admin"}, key(same_name): {"permission": "admin"}}
+        framework = SimpleNamespace(
+            legacy_setting=AsyncMock(return_value={"_default": {}}),
+            global_settings=AsyncMock(return_value=restrictions),
+            tool_ref=lambda item: SimpleNamespace(key=key(item)),
+        )
+        self.init()
+        with patch.dict(self.main.AstrBotAdapter.access.__globals__, {"resource_settings": framework}):
+            await self.observe()
+            self.assertEqual((await self.details(self.course.name))["status"], "not_found")
+            self.assertEqual((await self.details(self.admin_tool.name))["status"], "not_found")
+            self.assertEqual((await self.details(self.draw.name))["capability"]["invocation"], "llm_tool")
+            self.context.config["disabled_plugins"].clear()
+            self.assertEqual((await self.details(self.course.name))["capability"]["status"], "available")
+            restrictions[key(own_query)] = {"permission": "admin"}
+            self.assertEqual((await self.list())["status"], "unavailable")
+            framework.legacy_setting.assert_awaited_with("tool_permissions", {})
 
     @run_without_io
     async def test_bulk_plugin_scope_only_publishes_enabled_plugin_cards(self):

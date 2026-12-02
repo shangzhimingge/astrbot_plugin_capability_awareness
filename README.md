@@ -4,7 +4,7 @@ Bot 能力认知是一个 AstrBot 插件。用户问「你会什么」「可以�
 
 ## 安装
 
-需要 **AstrBot 4.29.0 或更新的兼容版本**、Python 3.12+，以及支持 Function Calling 的聊天模型。本插件使用 AstrBot 与 Python 标准库。
+适配 **AstrBot 4.29.x 和 4.30.x**（最低 4.29.0）、Python 3.12+，以及支持 Function Calling 的聊天模型。本插件使用 AstrBot 与 Python 标准库。
 
 1. 打开 AstrBot WebUI 的插件页，点击右下角的「安装插件」。
 2. 选择 URL 安装，填入项目仓库地址并启用「Bot 能力认知」。
@@ -40,7 +40,9 @@ Bot 能力认知是一个 AstrBot 插件。用户问「你会什么」「可以�
 | `功能帮助 1 2` | 指定插件帮助的第 2 页。 |
 | `功能帮助` | 显示使用方式。 |
 
-生成仅使用已公开的注册信息和已审阅说明，由所选模型起草文字。生成过程分批进行，已生成内容可以在页面查看和编辑。指令路径来自 AstrBot 注册项，帮助页保留真实命令名；没有注册聊天指令的插件可显示简介、模型工具或人工补充能力。发送时会重新应用公开范围、排除规则和当前会话权限。预览使用全局公开范围，具体会话的结果可能更少。
+总表优先使用已编辑的简称或插件的展示名。如果它们不可用，会从已安装插件的本地 README 起始部分提取标题和简介，优先选用中文 README。公开了插件简介时，所选模型也可参考这些片段来拟定简称。旧版生成的「功能 2」「插件 3」等编号占位会自动替换。有些插件仍缺少可确认的名称，可以在「列表显示名」中补填。
+
+生成帮助说明时，模型使用已公开的注册信息和已审阅说明。生成过程分批进行，已生成内容可以在页面查看和编辑。指令路径来自 AstrBot 注册项，帮助页保留真实命令名；没有注册聊天指令的插件可显示简介、模型工具或人工补充能力。发送时会重新应用公开范围、排除规则和当前会话权限。预览使用全局公开范围，具体会话的结果可能更少。
 
 ## 配置
 
@@ -138,7 +140,7 @@ platforms: []
 - GCP 的工具提醒开关和人格提醒过滤只影响提醒文本。GCP 普通回复钩子可以在 AstrBot 初步筛选后重新合并工具。本插件仍独立核对自身及被查询条目的会话范围和权限。
 - GCP 的决策模型和独立主动对话生成有直接调用 `provider.text_chat` 且关闭工具的路径，这些路径无法调用本插件。若某个 GCP 版本的普通用户回复也走此路径，最小兼容改动是仅将该回复路径接入已有的 `event.request_llm(tool_set=...)` 与主 Agent 工具循环，沿用该会话和人格已有授权的工具集合。判断与主动生成路径可保留原逻辑。
 
-源码核对基于 [AstrBot v4.29.0](https://github.com/AstrBotDevs/AstrBot/tree/v4.29.0)、[AstrBot v4.29.4 主 Agent](https://github.com/AstrBotDevs/AstrBot/blob/v4.29.4/astrbot/core/astr_main_agent.py)、[GCP 群聊回复](https://github.com/Him666233/astrbot_plugin_group_chat_plus/blob/aa97e0e35a18733e73db753238dd2a3021446e42/utils/reply_handler.py)、[GCP 私聊回复](https://github.com/Him666233/astrbot_plugin_group_chat_plus/blob/aa97e0e35a18733e73db753238dd2a3021446e42/private_chat/private_chat_utils/private_chat_reply_handler.py)和 [GCP 主动生成](https://github.com/Him666233/astrbot_plugin_group_chat_plus/blob/aa97e0e35a18733e73db753238dd2a3021446e42/utils/proactive_chat_manager.py)。[Self Manager](https://github.com/advent259141/astrbot_plugin_self_manager)仅用于了解前例，项目代码独立实现。
+源码核对基于 [AstrBot v4.30.2](https://github.com/AstrBotDevs/AstrBot/tree/v4.30.2)、[AstrBot v4.29.0](https://github.com/AstrBotDevs/AstrBot/tree/v4.29.0)、[AstrBot v4.29.4 主 Agent](https://github.com/AstrBotDevs/AstrBot/blob/v4.29.4/astrbot/core/astr_main_agent.py)、[GCP 群聊回复](https://github.com/Him666233/astrbot_plugin_group_chat_plus/blob/aa97e0e35a18733e73db753238dd2a3021446e42/utils/reply_handler.py)、[GCP 私聊回复](https://github.com/Him666233/astrbot_plugin_group_chat_plus/blob/aa97e0e35a18733e73db753238dd2a3021446e42/private_chat/private_chat_utils/private_chat_reply_handler.py)和 [GCP 主动生成](https://github.com/Him666233/astrbot_plugin_group_chat_plus/blob/aa97e0e35a18733e73db753238dd2a3021446e42/utils/proactive_chat_manager.py)。[Self Manager](https://github.com/advent259141/astrbot_plugin_self_manager)仅用于了解前例，项目代码独立实现。
 
 ## 已知限制
 
@@ -148,7 +150,7 @@ platforms: []
 
 ## 测试
 
-在仓库根目录执行以下命令。测试依赖 Python 标准库，模拟 AstrBot 4.29 系列的插件注册表、事件、命令过滤器、工具集及权限接口。
+在仓库根目录执行以下命令。测试依赖 Python 标准库，模拟 AstrBot 4.29/4.30 的插件注册表、事件、命令过滤器、工具集、会话禁用与资源权限接口。
 
 ```shell
 python -m unittest discover -v

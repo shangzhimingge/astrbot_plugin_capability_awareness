@@ -299,6 +299,10 @@ def setup_plugin():
             "error_response": lambda message, *, status_code: (status_code, {"message": message}),
         },
         "astrbot.core": {"sp": prefs},
+        "astrbot.core.utils.astrbot_path": {
+            "get_astrbot_builtin_plugin_path": lambda: ROOT / "builtin_stars",
+            "get_astrbot_plugin_path": lambda: ROOT / "plugins",
+        },
         "astrbot.core.provider.entities": {"ProviderRequest": ProviderRequest},
         "astrbot.core.platform.message_type": {"MessageType": MessageType},
         "astrbot.core.star.star": {"star_map": {}},

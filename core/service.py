@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from .config import PLUGIN_NAME
 from .discovery import Discovery
+from .help_pages import HelpGroup, metadata_name
 from .registry import visible
 from .sanitizer import reviewed_text
 
@@ -48,8 +49,17 @@ class Catalog:
             except Exception:
                 label = ""
             label = label or source or "其他公开能力"
-            groups.append((source, label, sorted(entries, key=lambda item: (item.kind != "plugin", item.name))))
-        return sorted(groups, key=lambda group: (group[1].casefold(), group[0]))
+            ordered = sorted(entries, key=lambda item: (item.kind != "plugin", item.name))
+            titles, overview = (), ()
+            if source in by_name and not metadata_name(label, source):
+                try:
+                    titles, overview = await self.adapter.documentation(by_name[source].metadata)
+                except Exception:
+                    self.adapter.debug("plugin README")
+                if not any(entry.kind == "plugin" for entry in ordered):
+                    overview = ()
+            groups.append(HelpGroup(source, label, ordered, titles, overview))
+        return sorted(groups, key=lambda group: (group.label.casefold(), group.source))
 
 
 def reply(**payload):

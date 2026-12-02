@@ -2,7 +2,7 @@ import json
 import unittest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from .support import (
     CommandFilter,
@@ -33,6 +33,7 @@ class HelpPageTests(unittest.TestCase):
     def setUp(self):
         self.main, self.prefs, handlers, self.decorators = setup_plugin()
         self.own = star(PLUGIN_NAME)
+        self.own.display_name = "Bot 能力认知"
         self.course = star("astrbot_plugin_course")
         self.course.display_name = "大学课表"
         self.other = star("astrbot_plugin_private")
@@ -184,6 +185,59 @@ class HelpPageTests(unittest.TestCase):
         self.assertIn("查课表 · 指令帮助", result[0].text)
         self.assertIn("本周课表", result[0].text)
         self.assertNotIn(self.course.name, result[0].text)
+
+    @run_without_io
+    async def test_readme_recovers_old_numbered_label_and_guides_model(self):
+        self.course.display_name = self.course.name
+        self.config["help_pages"] = {"published": True, "labels": {self.course.name: "功能 2"}}
+        self.plugin._apply_config()
+        read_doc = AsyncMock(return_value=(("astrbot_plugin_course — 大学课表",), ("查询大学课程安排。",)))
+        with patch.object(self.plugin._adapter, "documentation", read_doc):
+            snap = await self.snapshot()
+            course = next(group for group in snap["groups"] if group["source"] == self.course.name)
+            self.assertEqual(course["display_name"], "大学课表")
+            self.assertEqual(snap["draft"]["labels"], {})
+            read_doc.assert_awaited_once_with(self.course)
+
+            event = Event(group=True)
+            event.message_str = "功能列表"
+            result = [r async for r in self.plugin.send_public_help(event)]
+            self.assertIn("大学课表", result[0].text)
+            self.assertNotIn("功能 2", result[0].text)
+            self.assertNotIn(self.course.name, result[0].text)
+            self.assertEqual(self.context.generation_calls, [])
+
+            event.message_str = "功能帮助 大学课表"
+            result = [r async for r in self.plugin.send_public_help(event)]
+            self.assertIn("本周课表", result[0].text)
+
+            self.context.generate_text = json.dumps({"1": {"label": "插件 1"}, "2": {"label": "功能 2"}})
+            self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
+            with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+                code, draft = await self.plugin.generate_help()
+            self.assertEqual(code, 200)
+            self.assertEqual(draft["labels"], {})
+            rows = json.loads(self.context.generation_calls[-1]["prompt"])
+            found = [row for row in rows if "readme" in row]
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["plugin"], "大学课表")
+            self.assertIn("查询大学课程安排。", found[0]["readme"])
+
+            self.config["public_entries"].remove(f"plugin:{self.course.name}")
+            self.plugin._apply_config()
+            snap = await self.snapshot()
+            course = next(group for group in snap["groups"] if group["source"] == self.course.name)
+            self.assertEqual(course["display_name"], "大学课表")
+            self.assertEqual(course["readme"], [])
+            self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
+            with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+                code, _ = await self.plugin.generate_help()
+            self.assertEqual(code, 200)
+            self.assertTrue(all("readme" not in row for row in json.loads(self.context.generation_calls[-1]["prompt"])))
+
+    def test_unknown_group_never_has_a_numbered_label(self):
+        group = help_pages.HelpGroup("astrbot_plugin_example", "astrbot_plugin_example", [])
+        self.assertEqual(help_pages.group_name(group, {group.source: "插件 2"}), "待命名功能")
 
     def test_generated_labels_are_used_only_for_the_corresponding_function(self):
         batch = [

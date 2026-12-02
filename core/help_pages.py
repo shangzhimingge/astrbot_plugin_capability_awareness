@@ -2,7 +2,9 @@
 
 import re
 from collections.abc import Mapping
+from typing import NamedTuple
 
+from .registry import Entry
 from .sanitizer import command_path, reviewed_text
 
 HELP_KEY = "help_pages"
@@ -11,6 +13,9 @@ LABEL_LIMIT = 16
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _INTERNAL_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+", re.I)
+_PLACEHOLDER = re.compile(r"(?:插件|功能|能力|plugin|feature|未命名功能)[\s#·-]*[0-9]+", re.I)
+FALLBACK_NAME = "待命名功能"
+_GENERIC_NAME = re.compile(r"(?:AstrBot\s*)?(?:插件|Plugin)|AstrBot|README|项目介绍|功能说明|功能|待命名功能", re.I)
 DEFAULT_TITLE = "功能列表"
 DEFAULT_LIST = "功能列表"
 DEFAULT_HELP = "功能帮助"
@@ -22,6 +27,14 @@ KIND_LABELS = {
     "tool": "模型工具",
     "manual": "补充能力",
 }
+
+
+class HelpGroup(NamedTuple):
+    source: str
+    label: str
+    entries: list[Entry]
+    titles: tuple[str, ...] = ()
+    overview: tuple[str, ...] = ()
 
 
 def read_help(config):
@@ -48,7 +61,10 @@ def read_help(config):
 
 def short_name(value, source=""):
     name = reviewed_text(value, LABEL_LIMIT + 1)
-    if not name or len(name) > LABEL_LIMIT or name.isdecimal():
+    if (
+        not name or len(name) > LABEL_LIMIT or name.isdecimal()
+        or _PLACEHOLDER.fullmatch(name) or _GENERIC_NAME.fullmatch(name)
+    ):
         return ""
     folded = name.casefold()
     registered = source.casefold()
@@ -59,17 +75,40 @@ def short_name(value, source=""):
     return name
 
 
-def group_name(group, index, labels):
-    source, label, entries = group
-    base = re.split(r"[（(【\[]", label, maxsplit=1)[0]
-    name = short_name(labels.get(source), source) or short_name(base, source)
+def metadata_name(label, source):
+    return short_name(re.split(r"[（(【\[]", label, maxsplit=1)[0], source)
+
+
+def documented_name(titles, overview, source):
+    for text in titles:
+        choices = re.split(r"\s+[-–—]\s+|[｜|：:]", text)
+        for candidate in sorted(choices, key=lambda item: not bool(_CJK.search(item))):
+            candidate = re.split(r"[（(【\[]", candidate, maxsplit=1)[0].strip()
+            candidate = re.sub(r"^(?:[^\w]+)|(?:\s+(?:AstrBot\s*)?插件)$", "", candidate, flags=re.I)
+            if name := short_name(candidate, source):
+                return name
+    for text in overview:
+        lead = re.split(r"[。；！？，,]", text, maxsplit=1)[0].strip()
+        if not _CJK.search(lead) or lead.startswith(("已登记", "已注册", "本仓库", "支持的", "安装")):
+            continue
+        lead = re.sub(r"^(?:本插件|(?:这是)?(?:一款|一个))\s*(?:用于|提供|支持)?\s*", "", lead)
+        lead = re.sub(r"(?:的)?\s*(?:AstrBot\s*)?插件$", "", lead, flags=re.I)
+        if name := short_name(lead, source):
+            return name
+    return ""
+
+
+def group_name(group, labels):
+    name = short_name(labels.get(group.source), group.source) or metadata_name(group.label, group.source)
     if name:
         return name
-    for entry in entries:
+    if name := documented_name(group.titles, group.overview, group.source):
+        return name
+    for entry in group.entries:
         if entry.kind in ("manual", "command", "command_group") and _CJK.search(entry.name):
-            if name := short_name(entry.name, source):
+            if name := short_name(entry.name, group.source):
                 return name
-    return f"功能 {index}"
+    return FALLBACK_NAME
 
 
 def trigger_text(value):
@@ -133,15 +172,15 @@ def help_reply(groups, draft, match, description_limit=None):
         key = value.casefold()
         return [
             (index, group) for index, group in enumerate(groups, 1)
-            if key in {str(index), group[0].casefold() or "general", group[1].casefold(),
-                       group_name(group, index, labels).casefold()}
+            if key in {str(index), group.source.casefold() or "general", group.label.casefold(),
+                       group_name(group, labels).casefold()}
         ]
 
     if not groups:
         return "当前会话没有可公开的功能。"
 
     if kind == "list":
-        lines = [f"{i}. {group_name(group, i, labels)}" for i, group in enumerate(groups, 1)]
+        lines = [f"{i}. {group_name(group, labels)}" for i, group in enumerate(groups, 1)]
         hint = f"查看帮助：{help_trigger} <编号或功能名>\n翻页：{draft['list_trigger']} <页码>"
         return page_text(draft["title"], lines, page_number(arg) or 1, hint)
 
@@ -159,8 +198,8 @@ def help_reply(groups, draft, match, description_limit=None):
         return f"{message}\n查看列表：{draft['list_trigger']}"
 
     index, group = matches[0]
-    label = group_name(group, index, labels)
-    _, _, entries = group
+    label = group_name(group, labels)
+    entries = group.entries
     lines = []
     for entry in entries:
         description = note(entry)

@@ -126,7 +126,7 @@ class Discovery:
                     continue
                 source = plugin.name if plugin else ""
                 key = f"tool:{source or 'external'}:{name}"
-                permission = access.tool_permission(name)
+                permission = access.tool_permission(name, module)
                 if is_management(name):
                     permission = "admin"
                 state = self.tool_state(name, module, active, plugin, permission, access, for_help=for_help)

@@ -1,5 +1,6 @@
-"""Read-only integration with AstrBot 4.29 registry and pipeline interfaces."""
+"""Read-only integration with AstrBot 4.29 and 4.30 registry and pipeline interfaces."""
 
+import asyncio
 from collections.abc import Mapping
 from weakref import ReferenceType, ref
 
@@ -11,8 +12,15 @@ from astrbot.core.star.filter.event_message_type import EventMessageTypeFilter
 from astrbot.core.star.filter.permission import PermissionType, PermissionTypeFilter
 from astrbot.core.star.filter.platform_adapter_type import PlatformAdapterTypeFilter
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.utils.astrbot_path import get_astrbot_builtin_plugin_path, get_astrbot_plugin_path
+
+try:
+    from astrbot.core import resource_settings
+except ImportError:  # AstrBot 4.29 stores the settings in legacy preferences.
+    resource_settings = None
 
 from .permissions import Access
+from .readme import plugin_readme
 
 _REQUEST_KEY = "_capability_awareness_request"
 
@@ -47,6 +55,14 @@ class AstrBotAdapter:
         return tuple(self.context.get_llm_tool_manager().func_list)
 
     @staticmethod
+    async def documentation(metadata):
+        directory = getattr(metadata, "root_dir_name", None)
+        if not directory:
+            return (), ()
+        base = get_astrbot_builtin_plugin_path() if metadata.reserved else get_astrbot_plugin_path()
+        return await asyncio.to_thread(plugin_readme, base, directory)
+
+    @staticmethod
     def commands():
         # Iteration retains disabled handlers, which get_handlers_by_event_type omits.
         return tuple(star_handlers_registry)
@@ -78,15 +94,20 @@ class AstrBotAdapter:
                 raise ValueError("Missing AstrBot session")
             cfg = self.context.get_config(umo)
             active_plugins = checked_names(cfg.get("plugin_set", ["*"]))
-            if active_plugins != {"*"}:
-                allowlists.append(active_plugins)
             if event.plugins_name is not None:
-                # In the event, only None means all plugins.
                 allowlists.append(checked_names(event.plugins_name))
-            session_prefs = await sp.get_async(
-                scope="umo", scope_id=umo, key="session_plugin_config", default={},
+            if resource_settings is not None:
+                session_disabled = checked_names(cfg.get("disabled_plugins", []))
+            else:
+                session_prefs = await sp.get_async(
+                    scope="umo", scope_id=umo, key="session_plugin_config", default={},
+                )
+                session_disabled = checked_names(session_prefs.get(umo, {}).get("disabled_plugins", []))
+            wildcard = active_plugins == {"*"} or (
+                resource_settings is not None and bool(session_disabled) and "*" in active_plugins
             )
-            session_disabled = checked_names(session_prefs.get(umo, {}).get("disabled_plugins", []))
+            if not wildcard:
+                allowlists.append(active_plugins)
             builtin_setting = cfg.get("disable_builtin_commands", False)
             builtin_disabled = builtin_setting is not False
             command_context_known = type(builtin_setting) is bool
@@ -94,25 +115,51 @@ class AstrBotAdapter:
         except Exception:
             self.debug("session")
 
+        permissions, by_source = await self.tool_permissions()
         return Access(
-            operator, platform, tuple(allowlists), disabled, await self.tool_permissions(),
-            self.actual_tools(event), builtin_disabled, command_context_known, event,
+            operator, platform, tuple(allowlists), disabled, permissions,
+            self.actual_tools(event), builtin_disabled, command_context_known, event, by_source,
         )
 
     async def tool_permissions(self):
         try:
-            raw = await sp.global_get("tool_permissions", {})
+            if resource_settings is None:
+                raw = await sp.global_get("tool_permissions", {})
+            else:
+                raw = await resource_settings.legacy_setting("tool_permissions", {})
             default = raw.get("_default", {})
-            if isinstance(default, Mapping):
-                return default
+            if not isinstance(default, Mapping):
+                return None, {}
+            if resource_settings is None:
+                return default, {}
+            records = await resource_settings.global_settings()
+            overrides = {}
+            for tool in self.tools():
+                try:
+                    name, module = tool.name, tool.handler_module_path
+                    if type(name) is not str or (module is not None and type(module) is not str):
+                        continue
+                    key = (name, module)
+                except Exception:
+                    self.debug("tool metadata")
+                    continue
+                try:
+                    record = records.get(resource_settings.tool_ref(tool).key, {})
+                    if "permission" in record:
+                        overrides[key] = record["permission"]
+                except Exception:
+                    overrides[key] = "unknown"
+                    self.debug("tool resource permission")
+            return default, overrides
         except Exception:
             self.debug("tool permissions")
-        return None
+        return None, {}
 
     async def preview_access(self):
         # A dashboard preview has no chat platform, persona or event.
+        permissions, by_source = await self.tool_permissions()
         return Access(
-            False, None, (), frozenset(), await self.tool_permissions(), None, False, True, None,
+            False, None, (), frozenset(), permissions, None, False, True, None, by_source,
         )
 
     def actual_tools(self, event):
