@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=1.9.1">
   <script type="module" src="./app.js"></script>
-  <script type="module" src="./help.js"></script>
+  <script type="module" src="./help.js?v=1.9.1"></script>
 </head>
 <body>
   <main class="layout">
@@ -131,15 +131,25 @@
           </section>
           <section class="panel help-content" aria-labelledby="help-draft-title">
             <h2 id="help-draft-title">编辑帮助</h2>
-            <p>可以修改说明。已注册命令来自 AstrBot 的登记记录。</p>
+            <p>已注册命令来自 AstrBot 的登记记录。监听触发词可在下方补充用法。</p>
+            <p id="help-version"></p>
             <label class="preview-control">功能 <select id="help-draft-selection"></select></label>
             <label class="preview-control">列表显示名
               <input id="help-display-name" class="help-note" type="text" maxlength="16">
             </label>
             <section id="help-listener-candidates" aria-labelledby="help-listener-title" hidden>
-              <h3 id="help-listener-title">候选群聊触发词</h3>
+              <h3 id="help-listener-title">候选触发词</h3>
               <ul id="help-listener-list"></ul>
-              <p>核对用法和权限后，可在简介补充说明。候选词只在此处显示。</p>
+              <p>核对触发词和权限后，加入用法草稿。</p>
+            </section>
+            <section id="help-usage-editor" hidden>
+              <label class="preview-control">补充用法的展示范围
+                <select id="help-usage-scope"><option value="group">仅群聊</option><option value="all">群聊和私聊</option></select>
+              </label>
+              <label class="help-entry">补充用法
+                <textarea id="help-usage-text" class="help-note" rows="4" maxlength="2400"
+                  placeholder="每行填写一个触发词，或填写「触发词 — 说明」"></textarea>
+              </label>
             </section>
             <div id="help-draft-entries"></div>
           </section>

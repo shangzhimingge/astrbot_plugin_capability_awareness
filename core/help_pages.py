@@ -5,13 +5,15 @@ from collections.abc import Mapping
 from typing import NamedTuple
 
 from .registry import Entry
-from .sanitizer import command_path, reviewed_text
+from .sanitizer import command_path, identifier, is_management, reviewed_text
 
 HELP_KEY = "help_pages"
 TEXT_LIMIT = 240
 LABEL_LIMIT = 16
 TRIGGER_LIMIT = 20
 TRIGGER_LENGTH = 48
+USAGE_LIMIT = 20
+USAGE_TEXT_LIMIT = 2400
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _INTERNAL_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+", re.I)
@@ -49,6 +51,36 @@ class HelpMatch(NamedTuple):
     trigger: str
 
 
+def usage_notes(value):
+    if not isinstance(value, dict) or len(value) > 512:
+        return None
+    cleaned = {}
+    for source, item in value.items():
+        if not identifier(source) or not isinstance(item, dict) or item.keys() != {"scope", "text"}:
+            return None
+        scope, text = item["scope"], item["text"]
+        if scope not in ("group", "all") or type(text) is not str or len(text) > USAGE_TEXT_LIMIT:
+            return None
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) > USAGE_LIMIT:
+            return None
+        notes = []
+        for line in lines:
+            if len(line) > TEXT_LIMIT:
+                return None
+            trigger, separator, detail = line.partition(" — ")
+            name = command_path(" ".join(trigger.removeprefix("/").split()))
+            note = reviewed_text(detail, TEXT_LIMIT) if separator else ""
+            if not name or is_management(name) or (separator and (not note or is_management(note))):
+                return None
+            if trigger.startswith("/"):
+                name = "/" + name
+            notes.append(f"{name} — {note}" if note else name)
+        if notes:
+            cleaned[source] = {"scope": scope, "text": "\n".join(dict.fromkeys(notes))}
+    return cleaned
+
+
 def read_help(config):
     raw = config.get(HELP_KEY) if isinstance(config, Mapping) else None
     raw = raw if isinstance(raw, dict) else {}
@@ -64,6 +96,7 @@ def read_help(config):
             source: name for source, text in list(labels.items())[:4096]
             if type(source) is str and len(source) <= 96 and (name := short_name(text, source))
         } if isinstance(labels, dict) else {},
+        "usage_notes": usage_notes(raw.get("usage_notes")) or {},
         "descriptions": {
             key: value for key, text in list(notes.items())[:4096]
             if type(key) is str and len(key) <= 210 and (value := reviewed_text(text, TEXT_LIMIT))
@@ -212,7 +245,7 @@ def page_text(heading, lines, page, hint):
     return f"{heading}{counter}\n\n{parts[page - 1]}\n\n{hint}"
 
 
-def help_reply(groups, draft, match, description_limit=None):
+def help_reply(groups, draft, match, description_limit=None, *, group_chat=False):
     kind, arg, trigger = match
     list_triggers, help_triggers = draft["list_triggers"], draft["help_triggers"]
     list_trigger = next((item for item in list_triggers if item.casefold() == trigger.casefold()), list_triggers[0])
@@ -269,6 +302,16 @@ def help_reply(groups, draft, match, description_limit=None):
             if lines:
                 lines.append("")
             lines.extend([f"{heading}\n{items[0]}", *items[1:]])
+    usage = draft.get("usage_notes", {}).get(group.source)
+    if usage and (usage["scope"] == "all" or group_chat) and any(entry.kind == "plugin" for entry in entries):
+        if lines:
+            lines.append("")
+        heading = "群聊用法" if usage["scope"] == "group" else "使用示例"
+        items = []
+        for line in usage["text"].splitlines():
+            trigger, separator, detail = line.partition(" — ")
+            items.append(f"• {trigger}{separator}{detail[:description_limit]}")
+        lines.extend([f"{heading}\n{items[0]}", *items[1:]])
     if not lines:
         lines.append("暂无帮助说明。")
     if any(entry.invocation == "chat_command" for entry in entries):

@@ -182,8 +182,30 @@ class Plugin:
         self.assertEqual(rows["本周课表"]["message_types"], ["图片"])
         self.assertEqual(drafted["descriptions"][f"command:{self.course.name}:本周课表"], "查看本周课程和上课地点。")
         self.assertEqual(drafted["listener_candidates"], {
-            self.course.name: [{"text": "课表速查", "match": "完整匹配"}],
+            self.course.name: [{"text": "课表速查", "match": "完整匹配", "scope": "group"}],
         })
+
+    @run_without_io
+    async def test_publish_confirmed_listener_usage_only_in_selected_scope(self):
+        snap = await self.snapshot()
+        self.assertEqual(snap["version"], "v1.9.1")
+        note = {self.course.name: {"scope": "group", "text": "/速查 — 查看本周课程。"}}
+        code, saved = await self.publish(snap, usage_notes=note)
+        self.assertEqual(code, 200)
+        self.assertEqual(saved["draft"]["usage_notes"], note)
+
+        for group in (True, False):
+            event = Event(group=group)
+            event.message_str = "虚断帮助 大学课表"
+            text = (await anext(self.plugin.send_public_help(event))).text
+            self.assertEqual("/速查" in text, group)
+
+        self.config["public_entries"].remove(f"plugin:{self.course.name}")
+        self.plugin._apply_config()
+        event = Event(group=True)
+        event.message_str = "虚断帮助 大学课表"
+        self.assertNotIn("/速查", (await anext(self.plugin.send_public_help(event))).text)
+        self.assertEqual((await self.publish(await self.snapshot(), usage_notes=note))[0], 400)
 
     def test_discards_screenshot_templates_but_keeps_meaningful_details(self):
         cases = (

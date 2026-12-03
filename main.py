@@ -8,7 +8,7 @@ from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.star import star_map
 
 from .core.astrbot_adapter import AstrBotAdapter, observe_request
-from .core.config import PLUGIN_NAME, Settings
+from .core.config import PLUGIN_NAME, VERSION, Settings
 from .core.dashboard import DashboardError, dashboard_snapshot, update_dashboard_config
 from .core.help_dashboard import HelpDashboard
 from .core.help_pages import help_reply, read_help, trigger_match
@@ -28,7 +28,7 @@ class HelpTriggerFilter(filter.CustomFilter):
         return trigger_match(event.get_message_str(), plugin._help) is not None
 
 
-@register(PLUGIN_NAME, "shangzhimingge", "按需查询当前会话的 Bot 能力。", "v1.9.0")
+@register(PLUGIN_NAME, "shangzhimingge", "按需查询当前会话的 Bot 能力。", VERSION)
 class CapabilityAwareness(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
@@ -110,7 +110,9 @@ class CapabilityAwareness(Star):
         groups = await catalog.help_groups(event)
         if groups is None or draft is not self._help or self._closed:
             return
-        text = help_reply(groups, draft, match, catalog.settings.max_description_chars)
+        text = help_reply(
+            groups, draft, match, catalog.settings.max_description_chars, group_chat=bool(event.get_group_id()),
+        )
         # AstrBot decorates and sends this result while the generator is paused.
         yield event.plain_result(text).use_markdown(False)
         event.stop_event()

@@ -3,10 +3,11 @@
 import asyncio
 import json
 
+from .config import VERSION
 from .dashboard import DashboardError, revision
 from .help_pages import (
     FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
-    group_name, help_note, read_help, short_name, trigger_words,
+    group_name, help_note, read_help, short_name, trigger_words, usage_notes,
 )
 from .sanitizer import reviewed_text
 
@@ -104,8 +105,13 @@ class HelpDashboard:
             key: note for key, value in draft["descriptions"].items()
             if key in entry_names and (note := help_note(value, entry_names[key]))
         }
+        usage_sources = {
+            group["source"] for group in groups if any(entry["kind"] == "plugin" for entry in group["entries"])
+        }
+        draft["usage_notes"] = {source: value for source, value in draft["usage_notes"].items() if source in usage_sources}
         limit = self.plugin.settings.max_description_chars
         return {
+            "version": VERSION,
             "groups": groups,
             "providers": help_providers(self.plugin.context),
             "draft": draft,
@@ -201,21 +207,29 @@ class HelpDashboard:
             include_overview = any(item["kind"] == "plugin" for item in rows)
             if not commands and not include_overview:
                 continue
-            try:
-                overview, notes = await adapter.help_documentation(plugin.metadata, commands, include_overview)
-            except Exception:
-                self.plugin._debug("help documentation")
-                overview, notes = (), {}
             module = plugin.metadata.module_path
             handlers = {
                 name: handler for name, handler in command_index.get(module, {}).items() if name in commands
             }
-            listeners = listener_index.get(module, set()) if include_overview else set()
+            listeners = listener_index.get(module, {}) if include_overview else {}
             try:
                 evidence, triggers = await adapter.help_source(plugin.metadata, set(handlers.values()), listeners)
             except Exception:
                 self.plugin._debug("help source")
                 evidence, triggers = {}, []
+            trigger_names = {item["text"].removeprefix("/") for item in triggers}
+            try:
+                overview, notes = await adapter.help_documentation(
+                    plugin.metadata, commands | trigger_names, include_overview,
+                )
+            except Exception:
+                self.plugin._debug("help documentation")
+                overview, notes = (), {}
+            for item in triggers:
+                name = item["text"].removeprefix("/")
+                if note := help_note(notes.get(name), name):
+                    if usage_notes({source: {"scope": item["scope"], "text": item["text"] + " — " + note}}):
+                        item["description"] = note
             if triggers:
                 candidates[source] = triggers
             for item in rows:
@@ -243,7 +257,7 @@ class HelpDashboard:
             else ("list_trigger", "help_trigger")
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
-        if not required <= draft.keys() <= required | {"labels"}:
+        if not required <= draft.keys() <= required | {"labels", "usage_notes"}:
             raise DashboardError("帮助草稿格式无效。")
 
         title = reviewed_text(draft["title"], 60)
@@ -295,6 +309,13 @@ class HelpDashboard:
                 raise DashboardError(f"功能名称请填写 {LABEL_LIMIT} 字以内的简明名称，避免使用注册名。")
             names[source] = name
 
+        usage = usage_notes(draft.get("usage_notes", data["draft"]["usage_notes"]))
+        usage_sources = {
+            group["source"] for group in data["groups"] if any(entry["kind"] == "plugin" for entry in group["entries"])
+        }
+        if usage is None or usage.keys() - usage_sources:
+            raise DashboardError("补充用法无效。请为公开简介的插件每行填写触发词，或填写「触发词 — 说明」。")
+
         config = self.plugin.config
         if self.plugin._closed or not callable(getattr(config, "save_config", None)):
             raise DashboardError("插件配置暂不可写，请重载后再试。", 503)
@@ -303,7 +324,7 @@ class HelpDashboard:
             config.save_config({HELP_KEY: {
                 "published": True, "title": title, "provider_id": provider_id,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
-                "descriptions": notes, "labels": names,
+                "descriptions": notes, "labels": names, "usage_notes": usage,
             }})
         except Exception as exc:
             if previous is None:

@@ -40,6 +40,7 @@ class EventType(Enum):
 class MessageType(Enum):
     FRIEND_MESSAGE = auto()
     GROUP_MESSAGE = auto()
+    ALL = auto()
 
 
 class PermissionType(Enum):

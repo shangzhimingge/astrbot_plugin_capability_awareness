@@ -80,7 +80,7 @@ class AstrBotAdapter:
     async def help_source_index(self):
         access = await self.preview_access()
         commands = defaultdict(dict)
-        listeners = defaultdict(set)
+        listeners = defaultdict(dict)
         for handler, name, _, state, permission, _ in command_nodes(self, access):
             handler_name = getattr(handler, "handler_name", None)
             if type(handler_name) is str and state == "available" and permission == "member":
@@ -90,11 +90,15 @@ class AstrBotAdapter:
                 if not self.is_message_handler(handler) or handler.enabled is not True:
                     continue
                 filters = handler.event_filters
-                if len(filters) == 1 and type(filters[0]) is EventMessageTypeFilter and (
-                    filters[0].event_message_type == EventMessageType.GROUP_MESSAGE
+                if len(filters) != 1 or type(filters[0]) is not EventMessageTypeFilter:
+                    continue
+                message_type = filters[0].event_message_type
+                if type(handler.handler_name) is str and message_type in (
+                    EventMessageType.GROUP_MESSAGE, EventMessageType.ALL,
                 ):
-                    if type(handler.handler_name) is str:
-                        listeners[handler.handler_module_path].add(handler.handler_name)
+                    listeners[handler.handler_module_path][handler.handler_name] = (
+                        "group" if message_type == EventMessageType.GROUP_MESSAGE else "all"
+                    )
             except Exception:
                 self.debug("source help handler")
         return commands, listeners

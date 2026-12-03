@@ -114,6 +114,10 @@ td.choices, th:nth-child(n + 3) { text-align: center; }
 #help-listener-candidates { margin-block: 12px; padding: 10px 12px; background: var(--soft); border-radius: 8px; }
 #help-listener-candidates h3 { font-size: 1rem; }
 #help-listener-candidates ul { margin-block: 6px; padding-inline-start: 20px; }
+#help-listener-candidates li { margin-block: 5px; overflow-wrap: anywhere; }
+#help-listener-candidates button { margin-inline-start: 8px; padding: 3px 8px; font-size: .85rem; }
+#help-usage-editor { margin-bottom: 14px; }
+#help-version { color: var(--muted); }
 #help-listener-candidates p { font-size: .88rem; }
 #help-draft-entries { display: grid; gap: 10px; max-height: 34rem; overflow: auto; padding: 1px 5px; }
 .help-entry { display: grid; gap: 6px; overflow-wrap: anywhere; }

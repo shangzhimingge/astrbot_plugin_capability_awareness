@@ -51,17 +51,45 @@ class Plugin:
             (root / "commands").mkdir(parents=True)
             (root / "commands" / "handler.py").write_text(code, encoding="utf-8")
             evidence, candidates = source_help.plugin_source_evidence(
-                tmp, "quote", "data.plugins.quote.commands.handler", {"show", "dice"}, {"on_group"},
+                tmp, "quote", "data.plugins.quote.commands.handler", {"show", "dice"}, {"on_group": "group"},
             )
         self.assertEqual(evidence, {
             "show": (("发送一张当前成绩卡。",), ("图片",)),
             "dice": ((), ("骰子",)),
         })
         self.assertEqual(candidates, [
-            {"text": "/语录", "match": "完整匹配"},
-            {"text": "语录", "match": "完整匹配"},
-            {"text": "语录投稿", "match": "前缀匹配", "condition": "含权限条件，需核对"},
+            {"text": "/语录", "match": "完整匹配", "scope": "group"},
+            {"text": "语录", "match": "完整匹配", "scope": "group"},
+            {"text": "语录投稿", "match": "前缀匹配", "scope": "group", "condition": "含权限条件，需核对"},
         ])
+
+    def test_prefix_router_extracts_defaults_and_filters_management_keys(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "meme"
+            root.mkdir()
+            (root / "main.py").write_text("""
+class Plugin:
+    def __init__(self):
+        self.prefix = self.config.get("command_prefix", "-")
+        self.cmd_map = {"表情列表": self.show, "禁用表情": self.disable}
+    async def listen(self, event):
+        try:
+            text = event.get_message_str().strip()
+            if not text.startswith(self.prefix):
+                return
+            for cmd in self.cmd_map:
+                if text.startswith(cmd):
+                    await self.cmd_map[cmd](event)
+        finally:
+            pass
+""", encoding="utf-8")
+            _, candidates = source_help.plugin_source_evidence(
+                tmp, "meme", "plugins.meme.main", set(), {"listen": "all"},
+            )
+        self.assertEqual(candidates, [{
+            "text": "-表情列表", "match": "默认前缀示例",
+            "condition": "实际前缀与可用性由插件配置决定", "scope": "all",
+        }])
 
     def test_ambiguous_wrong_root_and_corrupt_source_returns_no_evidence(self):
         with TemporaryDirectory() as tmp:
@@ -79,10 +107,10 @@ class Plugin:
             for directory, module in (("demo", "data.plugins.demo.main"), ("../demo", "demo.main"),
                                       ("demo", "other.main"), ("demo", "demo...main")):
                 self.assertEqual(
-                    source_help.plugin_source_evidence(tmp, directory, module, {"same"}, set()),
+                    source_help.plugin_source_evidence(tmp, directory, module, {"same"}, {}),
                     ({}, []),
                 )
             source.write_text("plain ! not Python", encoding="utf-8")
             self.assertEqual(
-                source_help.plugin_source_evidence(tmp, "demo", "demo.main", {"same"}, set()), ({}, []),
+                source_help.plugin_source_evidence(tmp, "demo", "demo.main", {"same"}, {}), ({}, []),
             )

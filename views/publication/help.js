@@ -1,4 +1,5 @@
 const bridge = window.AstrBotPluginView;
+const EDITOR_VERSION = "v1.9.1";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -10,6 +11,9 @@ const pageTrigger = get("help-page-trigger");
 const previewSelect = get("help-preview-selection");
 const draftSelect = get("help-draft-selection");
 const displayName = get("help-display-name");
+const usageText = get("help-usage-text");
+const usageScope = get("help-usage-scope");
+const usageEditor = get("help-usage-editor");
 const generate = get("help-generate");
 const publish = get("help-publish");
 const fields = [provider, title, listTrigger, pageTrigger];
@@ -24,6 +28,7 @@ let data = null;
 let notes = {};
 let names = {};
 let listenerCandidates = Object.create(null);
+let usageDraft = Object.create(null);
 let dirty = false;
 let busy = false;
 
@@ -104,6 +109,17 @@ function renderPreview() {
         body.push("• " + entry.name + (note ? " — " + note : ""));
       }
     }
+    const usage = usageDraft[group.source];
+    const usageLines = usage?.text.split("\n").map(line => line.trim()).filter(Boolean) || [];
+    if (usageLines.length) {
+      if (body.length) body.push("");
+      const formatUsage = line => {
+        const split = line.indexOf(" — ");
+        return split < 0 || data.description_limit == null ? line
+          : line.slice(0, split + 3) + Array.from(line.slice(split + 3)).slice(0, data.description_limit).join("");
+      };
+      body.push(usage.scope === "group" ? "群聊用法" : "使用示例", ...usageLines.map(line => "• " + formatUsage(line)));
+    }
     if (!body.length) body.push("暂无帮助说明。");
     if (group.entries.some(entry => entry.invocation === "chat_command")) {
       body.push("", "发送命令时按当前会话规则添加唤醒前缀。");
@@ -119,12 +135,33 @@ function renderEditor() {
   displayName.value = group && Object.hasOwn(names, group.source) ? names[group.source] : "";
   displayName.placeholder = group?.display_name || "";
   displayName.disabled = busy || !group;
-  const candidates = group && listenerCandidates[group.source];
+  const canEditUsage = group?.entries.some(entry => entry.kind === "plugin");
+  usageEditor.hidden = !canEditUsage;
+  const usage = canEditUsage && usageDraft[group.source];
+  usageText.value = usage?.text || "";
+  usageScope.value = usage?.scope || "group";
+  const candidates = canEditUsage && listenerCandidates[group.source];
   get("help-listener-candidates").hidden = !candidates?.length;
   const candidateList = get("help-listener-list");
   candidateList.replaceChildren(...(candidates || []).map(candidate => {
     const row = document.createElement("li");
     row.textContent = [candidate.text, candidate.match, candidate.condition].filter(Boolean).join(" · ");
+    const add = document.createElement("button");
+    add.type = "button";
+    add.textContent = "加入用法";
+    add.disabled = busy;
+    add.addEventListener("click", () => {
+      const lines = usageText.value.split("\n").map(line => line.trim()).filter(Boolean);
+      if (lines.some(line => line.split(" — ", 1)[0] === candidate.text)) return;
+      if (candidate.scope === "group" || !lines.length) usageScope.value = candidate.scope;
+      const caveat = candidate.match === "默认前缀示例" ? "实际前缀以插件设置为准。"
+        : candidate.condition ? "可用性以本群设置为准。" : "";
+      const note = [candidate.description, caveat].filter(Boolean).join(" ");
+      lines.push(candidate.text + (note ? " — " + note : ""));
+      usageText.value = lines.join("\n");
+      updateUsage();
+    });
+    row.append(add);
     return row;
   }));
   const entries = get("help-draft-entries");
@@ -153,13 +190,22 @@ function renderEditor() {
   entries.replaceChildren(content);
 }
 
+function updateUsage() {
+  const group = data?.groups[Number(draftSelect.value)];
+  if (!group?.entries.some(entry => entry.kind === "plugin")) return;
+  if (usageText.value.trim()) usageDraft[group.source] = {scope: usageScope.value, text: usageText.value};
+  else delete usageDraft[group.source];
+  dirty = true;
+  renderPreview();
+}
+
 function setBusy(active) {
   busy = active;
-  for (const field of [...fields, draftSelect, previewSelect, get("help-refresh"), get("help-retry")]) {
+  for (const field of [...fields, draftSelect, previewSelect, usageScope, get("help-refresh"), get("help-retry")]) {
     field.disabled = active;
   }
   displayName.disabled = active || !data?.groups.length;
-  for (const input of form.querySelectorAll("textarea")) input.disabled = active;
+  for (const input of form.querySelectorAll("textarea, #help-listener-list button")) input.disabled = active;
   generate.disabled = active || !provider.value || !data?.groups.length;
   publish.disabled = active || !data?.groups.length;
 }
@@ -168,6 +214,8 @@ function applySnapshot(snapshot) {
   const previousSource = data?.groups[Number(draftSelect.value)]?.source;
   data = snapshot;
   listenerCandidates = Object.create(null);
+  usageDraft = Object.assign(Object.create(null), data.draft.usage_notes);
+  get("help-version").textContent = "编辑器 " + EDITOR_VERSION + " · 后端 " + (data.version || "未知");
   const ids = new Set(data.groups.flatMap(group => group.entries.map(entry => entry.id)));
   notes = Object.fromEntries(Object.entries(data.draft.descriptions).filter(([id]) => ids.has(id)));
   const sources = new Set(data.groups.map(group => group.source));
@@ -204,7 +252,11 @@ async function load() {
   try {
     await bridge.ready();
     applySnapshot(await bridge.apiGet("help"));
-    message(data.draft.published ? "已发布。下方修改保存后生效。" : "尚未发布。可先生成或编辑草稿。");
+    if (data.version !== EDITOR_VERSION) {
+      message("编辑器与插件后端版本不同，请关闭并重新打开插件页面。", "error");
+    } else {
+      message(data.draft.published ? "已发布。下方修改保存后生效。" : "尚未发布。可先生成或编辑草稿。");
+    }
   } catch (error) {
     message(error.message || "读取帮助配置失败。", "error");
     get("help-retry").hidden = Boolean(data);
@@ -243,6 +295,8 @@ displayName.addEventListener("input", () => {
   renderGroupOptions();
   renderPreview();
 });
+usageText.addEventListener("input", updateUsage);
+usageScope.addEventListener("change", updateUsage);
 previewSelect.addEventListener("change", renderPreview);
 draftSelect.addEventListener("change", () => {
   previewSelect.value = draftSelect.value;
@@ -281,7 +335,7 @@ generate.addEventListener("click", async () => {
     const candidateCount = Object.values(listenerCandidates).reduce((sum, rows) => sum + rows.length, 0);
     const summary = updated ? "生成了 " + renamed + " 个功能名和 " + generated + " 条说明。请预览编辑后发布。"
       : "模型未返回可用内容，仍可编辑并使用现有名称和说明。";
-    message(summary + (candidateCount ? " 找到 " + candidateCount + " 个候选群聊触发词，可在对应插件下核对。" : ""),
+    message(summary + (candidateCount ? " 找到 " + candidateCount + " 个候选触发词，可在对应插件下核对并加入用法。" : ""),
       updated ? "success" : "");
   } catch (error) {
     message(error.message || "生成失败。已生成的草稿仍保留。", "error");
@@ -302,7 +356,7 @@ form.addEventListener("submit", async event => {
       revision: data.revision,
       draft: {
         title: title.value, provider_id: provider.value, list_triggers: triggerWords(listTrigger),
-        help_triggers: triggerWords(pageTrigger), descriptions: notes,
+        help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,
         labels: Object.fromEntries(Object.entries(names).map(([source, name]) => [source, name.trim()])),
       },
     }));

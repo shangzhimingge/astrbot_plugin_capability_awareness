@@ -16,6 +16,7 @@ _COMPONENTS = {
 _EVENT_RESULTS = {"image_result": "图片", "plain_result": "纯文本"}
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 _ADMIN_TESTS = {"is_admin", "is_bot_admin", "is_superuser", "is_owner", "check_permission", "has_permission"}
+_RESTRICTED_LABELS = ("权限", "冷却", "设置", "隐藏", "禁用", "启用", "刷新", "全局", "重载")
 
 
 def _call_name(node):
@@ -106,7 +107,76 @@ def _checks_admin(node):
     return any(isinstance(item, ast.Call) and _call_name(item.func) in _ADMIN_TESTS for item in ast.walk(node))
 
 
-def _listener_candidates(function):
+def _public_label(raw):
+    return (
+        type(raw) is str and 0 < len(raw) <= 48 and not is_management(raw)
+        and bool(command_path(raw.removeprefix("/"))) and not any(word in raw for word in _RESTRICTED_LABELS)
+    )
+
+
+def _self_attribute(node):
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
+        return node.attr
+    return ""
+
+
+def _prefix_candidates(function, initializer, event_name):
+    if initializer is None:
+        return {}
+    prefixes, mappings = {}, {}
+    for statement in initializer.body:
+        if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
+            continue
+        field = _self_attribute(statement.targets[0])
+        if not field:
+            continue
+        value = statement.value
+        if isinstance(value, ast.Dict):
+            mappings[field] = value
+        elif (
+            isinstance(value, ast.Call) and _call_name(value.func) == "get"
+            and len(value.args) == 2 and all(isinstance(item, ast.Constant) for item in value.args)
+            and value.args[0].value in ("command_prefix", "prefix") and value.args[1].value in ("-", "/")
+        ):
+            prefixes[field] = value.args[1].value
+    if not (prefixes and mappings):
+        return {}
+
+    aliases = set()
+    proven_prefix = ""
+    dispatch = set()
+    for node in _scope(function):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and _message_text(node.value, event_name, aliases):
+                    aliases.add(target.id)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and (
+            node.func.attr == "startswith" and len(node.args) == 1 and not node.keywords
+            and _message_text(node.func.value, event_name, aliases)
+        ):
+            proven_prefix = prefixes.get(_self_attribute(node.args[0])) or proven_prefix
+        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Name):
+            field = _self_attribute(node.value)
+            if field in mappings:
+                dispatch.add(field)
+    if not proven_prefix:
+        return {}
+
+    results = {}
+    for field, mapping in mappings.items():
+        if field not in dispatch:
+            continue
+        for key in mapping.keys:
+            if isinstance(key, ast.Constant) and _public_label(key.value):
+                text = proven_prefix + key.value
+                results[text] = {
+                    "text": text, "match": "默认前缀示例",
+                    "condition": "实际前缀与可用性由插件配置决定",
+                }
+    return results
+
+
+def _listener_candidates(function, initializer):
     args = (*function.args.posonlyargs, *function.args.args)
     if len(args) < 2 or args[0].arg != "self":
         return {}
@@ -128,16 +198,13 @@ def _listener_candidates(function):
             if not restricted:
                 conditional = any(_checks_admin(item) for item in branch.body)
                 for raw, match in _matched_literals(branch.test, event_name, aliases):
-                    if type(raw) is not str or len(raw) > 48 or is_management(raw):
-                        continue
-                    path = raw.removeprefix("/")
-                    if command_path(path) and not any(word in path for word in ("权限", "冷却", "管理员", "设置", "隐藏")):
+                    if _public_label(raw):
                         row = {"text": raw, "match": match}
                         if conditional:
                             row["condition"] = "含权限条件，需核对"
                         results.setdefault(raw, row)
             branch = branch.orelse[0] if len(branch.orelse) == 1 else None
-    return results
+    return results | _prefix_candidates(function, initializer, event_name)
 
 
 @lru_cache(maxsize=8)
@@ -176,7 +243,7 @@ def plugin_source_evidence(base, directory, module, commands, listeners):
 
     scopes = [tree.body, *(node.body for node in tree.body if isinstance(node, ast.ClassDef))]
     function_index = {}
-    wanted = commands | listeners
+    wanted = commands | listeners.keys()
     for scope in scopes:
         functions = [node for node in scope if isinstance(node, _FUNCTION)]
         siblings = {node.name: node for node in functions}
@@ -194,5 +261,6 @@ def plugin_source_evidence(base, directory, module, commands, listeners):
         if name in commands:
             found[name] = _handler_evidence(function, siblings)
         if name in listeners:
-            suggestions.update(_listener_candidates(function))
-    return found, [suggestions[text] for text in sorted(suggestions)[:12]]
+            for text, row in _listener_candidates(function, siblings.get("__init__")).items():
+                suggestions[text] = {**row, "scope": listeners[name]}
+    return found, list(suggestions.values())[:20]
