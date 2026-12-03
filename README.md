@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./logo.png" width="156" height="156" alt="Bot 能力认知 Logo，头戴金色光环、抱着能力手册的青发 Q 版小助手" />
+  <img src="https://raw.githubusercontent.com/shangzhimingge/astrbot_plugin_capability_awareness/38fafe45a477186d76edc3b03026c196468a369a/logo.png" width="156" height="156" alt="Bot 能力认知 Logo，头戴金色光环、抱着能力手册的青发 Q 版小助手" />
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
@@ -9,7 +9,7 @@
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+" /></a>
   </p>
   <p>
-    <img src="https://count.getloli.com/@astrbot_plugin_capability_awareness?name=astrbot_plugin_capability_awareness&amp;theme=booru-jaypee&amp;padding=7&amp;offset=0&amp;align=center&amp;scale=1&amp;pixelated=0&amp;darkmode=auto" alt="仓库访问计数器" />
+    <img src="https://count.samhou.moe/@shangzhimingge-cap-awareness?theme=booru-jaypee" alt="仓库访问计数器" />
   </p>
   <p>
     <a href="#快速安装">快速安装</a> ·
