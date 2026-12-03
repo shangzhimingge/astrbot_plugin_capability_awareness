@@ -1,5 +1,5 @@
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.9.2";
+const EDITOR_VERSION = "v1.9.3";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -65,7 +65,11 @@ function groupName(group) {
 function renderGroupOptions() {
   const edit = draftSelect.value;
   const preview = previewSelect.value;
-  const options = data.groups.map((group, index) => option(String(index), groupName(group)));
+  const options = data.groups.map((group, index) => {
+    const name = groupName(group);
+    const count = listenerCandidates[group.source]?.length;
+    return option(String(index), count ? name + "（" + count + " 个候选触发词）" : name);
+  });
   draftSelect.replaceChildren(...options);
   previewSelect.replaceChildren(option("list", "功能总表"), ...options.map(node => node.cloneNode(true)));
   if (edit !== "" && data.groups[Number(edit)]) draftSelect.value = edit;
@@ -213,10 +217,10 @@ function setBusy(active) {
   publish.disabled = active || !data?.groups.length;
 }
 
-function applySnapshot(snapshot) {
+function applySnapshot(snapshot, {keepCandidates = false} = {}) {
   const previousSource = data?.groups[Number(draftSelect.value)]?.source;
   data = snapshot;
-  listenerCandidates = Object.create(null);
+  if (!keepCandidates) listenerCandidates = Object.create(null);
   usageDraft = Object.assign(Object.create(null), data.draft.usage_notes);
   get("help-version").textContent = "编辑器 " + EDITOR_VERSION + " · 后端 " + (data.version || "未知");
   const ids = new Set(data.groups.flatMap(group => group.entries.map(entry => entry.id)));
@@ -332,6 +336,7 @@ async function generateDraft(initialStrategy) {
   let renamed = 0;
   let localRows = 0;
   let modelIssue = "";
+  const foundCandidates = Object.create(null);
   setBusy(true);
   button.textContent = "正在生成中…";
   button.setAttribute("aria-busy", "true");
@@ -350,7 +355,8 @@ async function generateDraft(initialStrategy) {
         generated++;
       }
       Object.assign(names, result.labels);
-      Object.assign(listenerCandidates, result.listener_candidates);
+      Object.assign(foundCandidates, result.listener_candidates);
+      listenerCandidates = foundCandidates;
       renamed += Object.keys(result.labels).length;
       dirty ||= generated > 0 || renamed > 0;
       offset = result.next_offset;
@@ -362,12 +368,15 @@ async function generateDraft(initialStrategy) {
         : result.mode === "timeout" ? "本批超时，下一批将减少条目，" : "";
       message(progress + "已处理 " + result.processed + "/" + result.total + " 条能力…");
     }
-    const candidateCount = Object.values(listenerCandidates).reduce((sum, rows) => sum + rows.length, 0);
+    const candidateGroups = Object.values(listenerCandidates).filter(rows => rows.length);
+    const candidateCount = candidateGroups.reduce((sum, rows) => sum + rows.length, 0);
     const outcome = generated || renamed ? "新增或更新 " + renamed + " 个功能名和 " + generated + " 条说明。"
       : "现有草稿已保留。";
     const fallback = modelIssue ? modelIssue + "，" + localRows + " 项改用本地资料。"
       : localRows ? "已检查 " + localRows + " 项的本地资料。" : "";
-    const candidates = candidateCount ? " 找到 " + candidateCount + " 个候选触发词，可在对应插件下核对并加入用法。" : "";
+    const candidates = candidateCount
+      ? " 在 " + candidateGroups.length + " 个插件中找到 " + candidateCount + " 个候选触发词，已在下拉列表中标记。"
+      : "";
     message(fallback + outcome + candidates + " 请预览后发布。", "success");
   } catch (error) {
     message(error.message || "生成失败。已生成的草稿仍保留。", "error");
@@ -395,7 +404,7 @@ form.addEventListener("submit", async event => {
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,
         labels: Object.fromEntries(Object.entries(names).map(([source, name]) => [source, name.trim()])),
       },
-    }));
+    }), {keepCandidates: true});
     message("帮助已发布，聊天触发词已生效。", "success");
   } catch (error) {
     message(error.message || "发布失败，草稿仍保留。", "error");
