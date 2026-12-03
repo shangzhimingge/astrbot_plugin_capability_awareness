@@ -306,7 +306,7 @@ def setup_plugin():
     prefs, handlers, decorators = Prefs(), [], Decorators()
     module_values = {
         "astrbot": {},
-        "astrbot.api": {"AstrBotConfig": dict, "logger": SimpleNamespace(debug=lambda *args: None)},
+        "astrbot.api": {"AstrBotConfig": dict, "logger": SimpleNamespace(debug=lambda *args: None, warning=lambda *args: None)},
         "astrbot.api.event": {"AstrMessageEvent": Event, "filter": decorators},
         "astrbot.api.star": {"Context": FakeContext, "Star": FakeStar, "register": lambda *args: lambda cls: cls},
         "astrbot.api.web": {

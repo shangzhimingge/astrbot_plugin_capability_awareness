@@ -12,6 +12,8 @@ TEXT_LIMIT = 240
 LABEL_LIMIT = 16
 TRIGGER_LIMIT = 20
 TRIGGER_LENGTH = 48
+MODEL_TIMEOUT_DEFAULT = 50
+MODEL_TIMEOUT_RANGE = (5, 300)
 USAGE_LIMIT = 20
 USAGE_TEXT_LIMIT = 2400
 
@@ -81,15 +83,22 @@ def usage_notes(value):
     return cleaned
 
 
+def valid_model_timeout(value):
+    low, high = MODEL_TIMEOUT_RANGE
+    return type(value) is int and low <= value <= high
+
+
 def read_help(config):
     raw = config.get(HELP_KEY) if isinstance(config, Mapping) else None
     raw = raw if isinstance(raw, dict) else {}
     notes = raw.get("descriptions")
     labels = raw.get("labels")
+    model_timeout = raw.get("model_timeout_seconds")
     return {
         "published": raw.get("published") is True,
         "title": reviewed_text(raw.get("title"), 60) or DEFAULT_TITLE,
         "provider_id": raw.get("provider_id") if type(raw.get("provider_id")) is str else "",
+        "model_timeout_seconds": model_timeout if valid_model_timeout(model_timeout) else MODEL_TIMEOUT_DEFAULT,
         "list_triggers": trigger_words(raw.get("list_triggers", raw.get("list_trigger"))) or [DEFAULT_LIST],
         "help_triggers": trigger_words(raw.get("help_triggers", raw.get("help_trigger"))) or [DEFAULT_HELP],
         "labels": {

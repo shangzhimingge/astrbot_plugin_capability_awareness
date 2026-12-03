@@ -1,10 +1,11 @@
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.9.1";
+const EDITOR_VERSION = "v1.9.2";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
 const form = get("help-editor");
 const provider = get("help-provider");
+const modelTimeout = get("help-model-timeout");
 const title = get("help-title");
 const listTrigger = get("help-list-trigger");
 const pageTrigger = get("help-page-trigger");
@@ -15,8 +16,9 @@ const usageText = get("help-usage-text");
 const usageScope = get("help-usage-scope");
 const usageEditor = get("help-usage-editor");
 const generate = get("help-generate");
+const generateLocal = get("help-generate-local");
 const publish = get("help-publish");
-const fields = [provider, title, listTrigger, pageTrigger];
+const fields = [provider, modelTimeout, title, listTrigger, pageTrigger];
 const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
 const helpSections = [
   ["聊天命令", ["command", "command_group"]],
@@ -207,6 +209,7 @@ function setBusy(active) {
   displayName.disabled = active || !data?.groups.length;
   for (const input of form.querySelectorAll("textarea, #help-listener-list button")) input.disabled = active;
   generate.disabled = active || !provider.value || !data?.groups.length;
+  generateLocal.disabled = active || !data?.groups.length;
   publish.disabled = active || !data?.groups.length;
 }
 
@@ -231,6 +234,7 @@ function applySnapshot(snapshot) {
     provider.append(unavailable);
   }
   provider.value = selected;
+  modelTimeout.value = String(data.draft.model_timeout_seconds ?? 50);
   title.value = data.draft.title;
   listTrigger.value = data.draft.list_triggers.join("\n");
   pageTrigger.value = data.draft.help_triggers.join("\n");
@@ -304,47 +308,78 @@ draftSelect.addEventListener("change", () => {
   renderPreview();
 });
 
-generate.addEventListener("click", async () => {
-  if (busy || !provider.value || !data?.groups.length) return;
-  const providerId = provider.value;
+async function generateBatch(payload) {
+  const {ticket} = await bridge.apiPost("help/generate", {...payload, defer: true});
+  if (!ticket) throw new Error("没有收到生成任务编号，请重新打开插件页面。");
+  while (true) {
+    const batch = await bridge.apiPost("help/generate", {ticket});
+    if (!batch.pending) return batch.result;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
+async function generateDraft(initialStrategy) {
+  const local = initialStrategy === "local";
+  if (busy || !data?.groups.length || (!local && !provider.value)) return;
+  if (!local && !modelTimeout.reportValidity()) return;
+  const providerId = local ? "" : provider.value;
+  const timeout = local ? {} : {model_timeout_seconds: Number(modelTimeout.value)};
+  const button = local ? generateLocal : generate;
+  const previous = button.textContent;
+  let strategy = initialStrategy;
   let offset = 0;
   let generated = 0;
   let renamed = 0;
+  let localRows = 0;
+  let modelIssue = "";
   setBusy(true);
-  generate.textContent = "正在生成中…";
-  generate.setAttribute("aria-busy", "true");
-  message("正在用所选模型生成草稿…");
+  button.textContent = "正在生成中…";
+  button.setAttribute("aria-busy", "true");
+  message(local ? "正在整理本地资料…" : "正在用所选模型生成草稿，每批最长 " + timeout.model_timeout_seconds + " 秒…");
   try {
     while (offset !== null) {
-      const result = await bridge.apiPost("help/generate", {
-        revision: data.revision, provider_id: providerId, offset,
+      const result = await generateBatch({
+        revision: data.revision, provider_id: providerId, offset, strategy, ...timeout,
       });
-      Object.assign(notes, result.descriptions);
+      if (result.mode !== "model") localRows += result.processed - offset;
+      if (result.mode === "model_error") modelIssue = "模型调用失败";
+      if (result.mode === "timeout" && !modelIssue) modelIssue = "模型响应超时";
+      for (const [id, note] of Object.entries(result.descriptions)) {
+        if (result.mode !== "model" && notes[id]?.trim()) continue;
+        notes[id] = note;
+        generated++;
+      }
       Object.assign(names, result.labels);
       Object.assign(listenerCandidates, result.listener_candidates);
-      generated += Object.keys(result.descriptions).length;
-      renamed += Object.keys(result.labels || {}).length;
+      renamed += Object.keys(result.labels).length;
       dirty ||= generated > 0 || renamed > 0;
       offset = result.next_offset;
+      strategy = result.next_strategy;
       renderGroupOptions();
       renderEditor();
       renderPreview();
-      message("已处理 " + result.processed + "/" + result.total + " 条能力…");
+      const progress = strategy === "local" ? "正在整理本地资料，"
+        : result.mode === "timeout" ? "本批超时，下一批将减少条目，" : "";
+      message(progress + "已处理 " + result.processed + "/" + result.total + " 条能力…");
     }
-    const updated = generated > 0 || renamed > 0;
     const candidateCount = Object.values(listenerCandidates).reduce((sum, rows) => sum + rows.length, 0);
-    const summary = updated ? "生成了 " + renamed + " 个功能名和 " + generated + " 条说明。请预览编辑后发布。"
-      : "模型未返回可用内容，仍可编辑并使用现有名称和说明。";
-    message(summary + (candidateCount ? " 找到 " + candidateCount + " 个候选触发词，可在对应插件下核对并加入用法。" : ""),
-      updated ? "success" : "");
+    const outcome = generated || renamed ? "新增或更新 " + renamed + " 个功能名和 " + generated + " 条说明。"
+      : "现有草稿已保留。";
+    const fallback = modelIssue ? modelIssue + "，" + localRows + " 项改用本地资料。"
+      : localRows ? "已检查 " + localRows + " 项的本地资料。" : "";
+    const candidates = candidateCount ? " 找到 " + candidateCount + " 个候选触发词，可在对应插件下核对并加入用法。" : "";
+    message(fallback + outcome + candidates + " 请预览后发布。", "success");
   } catch (error) {
     message(error.message || "生成失败。已生成的草稿仍保留。", "error");
   } finally {
-    generate.textContent = "一键生成";
-    generate.setAttribute("aria-busy", "false");
+    button.textContent = previous;
+    button.setAttribute("aria-busy", "false");
     setBusy(false);
   }
-});
+}
+
+generate.addEventListener("click", () => generateDraft("model"));
+generateLocal.addEventListener("click", () => generateDraft("local"));
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -355,7 +390,8 @@ form.addEventListener("submit", async event => {
     applySnapshot(await bridge.apiPost("help", {
       revision: data.revision,
       draft: {
-        title: title.value, provider_id: provider.value, list_triggers: triggerWords(listTrigger),
+        title: title.value, provider_id: provider.value, model_timeout_seconds: Number(modelTimeout.value),
+        list_triggers: triggerWords(listTrigger),
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,
         labels: Object.fromEntries(Object.entries(names).map(([source, name]) => [source, name.trim()])),
       },

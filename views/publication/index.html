@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.9.1">
+  <link rel="stylesheet" href="./style.css?v=1.9.2">
   <script type="module" src="./app.js"></script>
-  <script type="module" src="./help.js?v=1.9.1"></script>
+  <script type="module" src="./help.js?v=1.9.2"></script>
 </head>
 <body>
   <main class="layout">
@@ -105,12 +105,16 @@
             </div>
             <div class="actions">
               <button id="help-refresh" type="button">重新读取</button>
+              <button id="help-generate-local" type="button">仅用本地资料生成</button>
               <button id="help-generate" type="button">一键生成</button>
               <button class="primary" id="help-publish" type="submit">保存并发布</button>
             </div>
           </div>
           <div class="settings-grid help-fields">
             <label>AI 模型 <select id="help-provider"><option value="">请选择模型</option></select></label>
+            <label>每批模型超时（秒）
+              <input id="help-model-timeout" type="number" min="5" max="300" step="1" value="50" required>
+            </label>
             <label>列表标题 <input id="help-title" type="text" maxlength="60" required></label>
             <label>列表触发词
               <textarea id="help-list-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>

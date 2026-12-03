@@ -2,16 +2,18 @@
 
 import asyncio
 import json
+from uuid import uuid4
 
 from .config import VERSION
 from .dashboard import DashboardError, revision
 from .help_pages import (
-    FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
-    group_name, help_note, read_help, short_name, trigger_words, usage_notes,
+    FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, MODEL_TIMEOUT_RANGE, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
+    group_name, help_note, read_help, short_name, trigger_words, usage_notes, valid_model_timeout,
 )
 from .sanitizer import reviewed_text
 
-BATCH_SIZE = 20
+BATCH_SIZES = {"model": 10, "small": 4, "local": 20}
+BATCH_RESULT_LIMIT = 16
 SYSTEM_PROMPT = (
     "你是中文软件帮助文案编辑。输入是 AstrBot 已公开的能力条目数组，"
     "每条包含 slot、插件、名称、类别和元数据说明。documentation 是本条对应的本地文档摘录。"
@@ -59,7 +61,7 @@ def serialized_groups(groups):
     ]
 
 
-def parse_generated(output, batch):
+def parse_generated(output, batch, *, local=False):
     output = output.strip() if type(output) is str and len(output) <= 32000 else ""
     fence = chr(96) * 3
     if output.startswith(fence) and output.endswith(fence):
@@ -84,6 +86,8 @@ def parse_generated(output, batch):
         ) else ""
         if not note:
             note = next((text for line in evidence if (text := help_note(line, name))), "")
+        if not note and local:
+            note = help_note(item.get("description"), name)
         if note:
             descriptions[item["id"]] = note
         if "public_features" in item and isinstance(content, dict):
@@ -92,10 +96,19 @@ def parse_generated(output, batch):
     return descriptions, labels
 
 
+def checked_timeout(value):
+    if not valid_model_timeout(value):
+        low, high = MODEL_TIMEOUT_RANGE
+        raise DashboardError(f"每批模型超时须填写 {low} 至 {high} 秒的整数。")
+    return value
+
+
 class HelpDashboard:
-    def __init__(self, plugin):
+    def __init__(self, plugin, warn):
         self.plugin = plugin
+        self.warn = warn
         self.generating = False
+        self.batches = {}
 
     async def snapshot(self):
         groups = serialized_groups(await self.plugin.catalog.help_groups())
@@ -125,21 +138,72 @@ class HelpDashboard:
             raise DashboardError("公开目录或帮助配置有变动。请重新读取后再继续。", 409)
         return data
 
-    async def generate(self, payload):
-        if not isinstance(payload, dict) or set(payload) != {"revision", "provider_id", "offset"}:
+    async def generate(self, payload, *, owner=None):
+        if isinstance(payload, dict) and payload.keys() == {"ticket"}:
+            return self.batch_status(payload["ticket"], owner)
+        required = {"revision", "provider_id", "offset"}
+        allowed = required | {"strategy", "model_timeout_seconds", "defer"}
+        if not isinstance(payload, dict) or not required <= payload.keys() <= allowed:
+            raise DashboardError("生成功能帮助的请求格式无效。")
+        strategy = payload.get("strategy", "model")
+        if type(strategy) is not str or strategy not in BATCH_SIZES:
+            raise DashboardError("生成功能帮助的方式无效。")
+        if "model_timeout_seconds" in payload:
+            checked_timeout(payload["model_timeout_seconds"])
+        defer = payload.get("defer", False)
+        if type(defer) is not bool or (defer and not owner):
             raise DashboardError("生成功能帮助的请求格式无效。")
         if self.generating:
             raise DashboardError("已有帮助生成请求正在运行，请稍后再试。", 409)
         self.generating = True
+        if not defer:
+            return await self._run_generation(payload, strategy)
+
+        ticket = uuid4().hex
+        task = asyncio.create_task(self._run_generation(payload, strategy))
+        task.add_done_callback(self._finish_batch)
+        if len(self.batches) >= BATCH_RESULT_LIMIT:
+            self.batches.pop(next(iter(self.batches)))
+        self.batches[ticket] = (owner, task)
+        return {"ticket": ticket}
+
+    @staticmethod
+    def _finish_batch(task):
+        if not task.cancelled():
+            task.exception()
+
+    def batch_status(self, ticket, owner):
+        batch = self.batches.get(ticket) if type(ticket) is str and len(ticket) == 32 else None
+        if not owner or batch is None or owner != batch[0]:
+            raise DashboardError("这批生成任务已失效。", 404)
+        task = batch[1]
+        if not task.done():
+            return {"pending": True}
+        if task.cancelled():
+            raise DashboardError("这批生成任务已取消。", 409)
+        return {"pending": False, "result": task.result()}
+
+    async def close(self):
+        pending = [task for _, task in self.batches.values() if not task.done()]
+        self.batches.clear()
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _run_generation(self, payload, strategy):
         try:
-            return await self._generate(payload)
+            return await self._generate(payload, strategy)
         finally:
             self.generating = False
 
-    async def _generate(self, payload):
+    async def _generate(self, payload, strategy):
         data = await self.validated_snapshot(payload)
+        timeout = payload.get("model_timeout_seconds", data["draft"]["model_timeout_seconds"])
         provider_id = payload["provider_id"]
-        if type(provider_id) is not str or not any(item["id"] == provider_id for item in data["providers"]):
+        if type(provider_id) is not str or (
+            strategy != "local" and not any(item["id"] == provider_id for item in data["providers"])
+        ):
             raise DashboardError("请选择当前可用的聊天模型。")
 
         entries = []
@@ -158,8 +222,31 @@ class HelpDashboard:
         if type(offset) is not int or not 0 <= offset < len(entries):
             raise DashboardError("生成进度已失效，请重新开始。")
 
-        batch = entries[offset:offset + BATCH_SIZE]
+        batch = entries[offset:offset + BATCH_SIZES[strategy]]
         listener_candidates = await self._add_documentation(batch)
+        output, mode = None, "local"
+        if strategy != "local":
+            output, mode = await self._model_draft(provider_id, batch, timeout)
+
+        notes, labels = parse_generated(output, batch, local=mode != "model")
+        next_strategy = strategy
+        if mode == "timeout":
+            next_strategy = "small" if strategy == "model" else "local"
+        elif mode == "model_error":
+            next_strategy = "local"
+        next_offset = offset + len(batch)
+        return {
+            "descriptions": notes,
+            "labels": labels,
+            "listener_candidates": listener_candidates,
+            "mode": mode,
+            "next_strategy": next_strategy,
+            "processed": next_offset,
+            "total": len(entries),
+            "next_offset": next_offset if next_offset < len(entries) else None,
+        }
+
+    async def _model_draft(self, provider_id, batch, timeout):
         records = [
             {"slot": slot, "plugin": item["plugin"], "name": item["name"],
              "kind": item["kind"], "description": item["description"][:350],
@@ -167,27 +254,22 @@ class HelpDashboard:
             for slot, item in enumerate(batch, 1)
         ]
         try:
-            async with asyncio.timeout(50):
+            async with asyncio.timeout(timeout):
                 response = await self.plugin.context.llm_generate(
                     chat_provider_id=provider_id, prompt=json.dumps(records, ensure_ascii=False),
                     system_prompt=SYSTEM_PROMPT, contexts=[], tools=None,
                 )
-        except TimeoutError as exc:
-            raise DashboardError("模型响应超时，已生成的草稿仍会保留。", 504) from exc
         except Exception as exc:
-            self.plugin._debug("help generation")
-            raise DashboardError("调用模型失败，请检查所选模型的配置。", 502) from exc
-
-        notes, labels = parse_generated(getattr(response, "completion_text", None), batch)
-        next_offset = offset + len(batch)
-        return {
-            "descriptions": notes,
-            "labels": labels,
-            "listener_candidates": listener_candidates,
-            "processed": next_offset,
-            "total": len(entries),
-            "next_offset": next_offset if next_offset < len(entries) else None,
-        }
+            if isinstance(exc, TimeoutError) or type(exc).__name__ in {
+                "APITimeoutError", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout",
+            }:
+                self.warn(
+                    "Help draft model timed out (limit: {} s, entries: {}); using local evidence.", timeout, len(batch),
+                )
+                return None, "timeout"
+            self.warn("Help draft provider request failed (entries: {}); using local evidence.", len(batch))
+            return None, "model_error"
+        return getattr(response, "completion_text", None), "model"
 
     async def _add_documentation(self, batch):
         by_name, _ = self.plugin.catalog.discovery.plugins()
@@ -257,7 +339,7 @@ class HelpDashboard:
             else ("list_trigger", "help_trigger")
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
-        if not required <= draft.keys() <= required | {"labels", "usage_notes"}:
+        if not required <= draft.keys() <= required | {"labels", "usage_notes", "model_timeout_seconds"}:
             raise DashboardError("帮助草稿格式无效。")
 
         title = reviewed_text(draft["title"], 60)
@@ -272,6 +354,7 @@ class HelpDashboard:
             )
 
         data = await self.validated_snapshot(payload)
+        timeout = checked_timeout(draft.get("model_timeout_seconds", data["draft"]["model_timeout_seconds"]))
         provider_id = draft["provider_id"]
         if type(provider_id) is not str or provider_id and not (
             provider_id == data["draft"]["provider_id"]
@@ -322,7 +405,7 @@ class HelpDashboard:
         previous = config.get(HELP_KEY)
         try:
             config.save_config({HELP_KEY: {
-                "published": True, "title": title, "provider_id": provider_id,
+                "published": True, "title": title, "provider_id": provider_id, "model_timeout_seconds": timeout,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
                 "descriptions": notes, "labels": names, "usage_notes": usage,
             }})

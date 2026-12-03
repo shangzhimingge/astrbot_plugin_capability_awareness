@@ -36,7 +36,7 @@ class CapabilityAwareness(Star):
         self._closed = False
         self._adapter = AstrBotAdapter(context, self._debug)
         self._apply_config()
-        self._help_dashboard = HelpDashboard(self)
+        self._help_dashboard = HelpDashboard(self, logger.warning)
         route = f"/{PLUGIN_NAME}/publication"
         self.context.register_web_api(route, self.get_publication, ["GET"], "Read capability settings")
         self.context.register_web_api(route, self.save_publication, ["POST"], "Save capability settings")
@@ -98,7 +98,10 @@ class CapabilityAwareness(Star):
         return await self._help_response(self._help_dashboard.publish, receives_json=True)
 
     async def generate_help(self):
-        return await self._help_response(self._help_dashboard.generate, receives_json=True)
+        async def generate(payload):
+            return await self._help_dashboard.generate(payload, owner=request.username)
+
+        return await self._help_response(generate, receives_json=True)
 
     @filter.custom_filter(HelpTriggerFilter, priority=100)
     async def send_public_help(self, event: AstrMessageEvent):
@@ -119,6 +122,7 @@ class CapabilityAwareness(Star):
 
     async def terminate(self):
         self._closed = True
+        await self._help_dashboard.close()
         routes = self.context.registered_web_apis
         routes[:] = [
             route for route in routes if getattr(route[1], "__self__", None) is not self

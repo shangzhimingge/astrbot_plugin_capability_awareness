@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 from contextlib import asynccontextmanager
@@ -106,6 +107,104 @@ class HelpPageTests(unittest.TestCase):
         self.assertNotIn("私有命令", supplied)
 
     @run_without_io
+    async def test_model_timeout_settings_accept_override_and_persist(self):
+        initial = await self.snapshot()
+        self.assertEqual(initial["draft"]["model_timeout_seconds"], 50)
+        for value in (4, 301, 50.5, "50", True):
+            self.assertEqual((await self.publish(initial, model_timeout_seconds=value))[0], 400)
+        code, saved = await self.publish(initial, model_timeout_seconds=120)
+        self.assertEqual(code, 200)
+        self.assertEqual(saved["draft"]["model_timeout_seconds"], 120)
+        self.assertEqual(self.config["help_pages"]["model_timeout_seconds"], 120)
+        seconds = []
+
+        @asynccontextmanager
+        async def capture_timeout(value):
+            seconds.append(value)
+            yield
+
+        payload = {"revision": saved["revision"], "provider_id": "chat-test", "offset": 0}
+        with patch.object(help_dashboard.asyncio, "timeout", capture_timeout):
+            for extra in ({}, {"model_timeout_seconds": 75}):
+                self.main.request.payload = {**payload, **extra}
+                self.assertEqual((await self.plugin.generate_help())[0], 200)
+        self.assertEqual(seconds, [120, 75])
+        self.assertEqual(self.config["help_pages"]["model_timeout_seconds"], 120)
+
+    @run_without_io
+    async def test_timeout_shrinks_batch_then_finishes_using_local_data(self):
+        self.handlers.extend(handler(self.course, CommandFilter(f"扩展{index:02d}")) for index in range(23))
+        snap = await self.snapshot()
+        results = []
+        failing_model = AsyncMock(side_effect=TimeoutError())
+        docs = AsyncMock(return_value=(("通过课表查看学校课程。",), {}))
+        requests = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0, "strategy": "model"}
+        with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+            with patch.object(self.context, "llm_generate", failing_model):
+                with patch.object(self.plugin._adapter, "help_documentation", docs):
+                    while requests["offset"] is not None:
+                        self.main.request.payload = requests.copy()
+                        code, result = await self.plugin.generate_help()
+                        self.assertEqual(code, 200)
+                        results.append(result)
+                        requests.update(offset=result["next_offset"], strategy=result["next_strategy"])
+
+        self.assertEqual([(r["mode"], r["next_strategy"], r["processed"]) for r in results], [
+            ("timeout", "small", 10), ("timeout", "local", 14), ("local", "local", 27),
+        ])
+        self.assertEqual(failing_model.await_count, 2)
+        self.assertEqual(results[0]["descriptions"][f"plugin:{self.course.name}"], "通过课表查看学校课程。")
+        self.assertEqual(self.config.writes, 0)
+
+    @run_without_io
+    async def test_local_draft_needs_no_provider_and_failed_provider_does_not_stop(self):
+        snap = await self.snapshot()
+        request = {"revision": snap["revision"], "provider_id": "", "offset": 0, "strategy": "local"}
+        self.main.request.payload = request
+        code, result = await self.plugin.generate_help()
+        self.assertEqual((code, result["mode"]), (200, "local"))
+        self.assertEqual(self.context.generation_calls, [])
+        self.main.request.payload = dict(request, provider_id="chat-test", strategy="model")
+        with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+            with patch.object(self.context, "llm_generate", AsyncMock(side_effect=ConnectionError("private text"))):
+                code, result = await self.plugin.generate_help()
+        self.assertEqual((code, result["mode"], result["next_strategy"]), (200, "model_error", "local"))
+        self.assertNotIn("private text", str(result))
+
+    def test_background_batch_ticket_is_owner_bound_and_keeps_http_requests_short(self):
+        async def run():
+            waiting, release = asyncio.Event(), asyncio.Event()
+
+            async def wait_for_model(**kwargs):
+                waiting.set()
+                await release.wait()
+                return SimpleNamespace(completion_text="{}")
+
+            snap = await self.snapshot()
+            payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0, "defer": True}
+            with patch.object(self.context, "llm_generate", wait_for_model):
+                self.main.request.payload = payload
+                code, started = await self.plugin.generate_help()
+                self.assertEqual(code, 200)
+                await asyncio.wait_for(waiting.wait(), 2)
+                self.assertEqual((await self.plugin.generate_help())[0], 409)
+                self.main.request.payload = started
+                self.assertEqual(await self.plugin.generate_help(), (200, {"pending": True}))
+                self.main.request.username = "different-admin"
+                self.assertEqual((await self.plugin.generate_help())[0], 404)
+                self.main.request.username = "dashboard-admin"
+                release.set()
+                dash = self.plugin._help_dashboard
+                await dash.batches[started["ticket"]][1]
+                code, finished = await self.plugin.generate_help()
+                self.assertEqual(code, 200)
+                self.assertFalse(finished["pending"])
+                self.assertEqual(finished["result"]["mode"], "model")
+                self.assertFalse(dash.generating)
+
+        asyncio.run(run())
+
+    @run_without_io
     async def test_generates_documented_help_for_already_named_plugin(self):
         snap = await self.snapshot()
         self.context.generate_text = json.dumps({
@@ -188,7 +287,7 @@ class Plugin:
     @run_without_io
     async def test_publish_confirmed_listener_usage_only_in_selected_scope(self):
         snap = await self.snapshot()
-        self.assertEqual(snap["version"], "v1.9.1")
+        self.assertEqual(snap["version"], project_module("core.config").VERSION)
         note = {self.course.name: {"scope": "group", "text": "/速查 — 查看本周课程。"}}
         code, saved = await self.publish(snap, usage_notes=note)
         self.assertEqual(code, 200)
