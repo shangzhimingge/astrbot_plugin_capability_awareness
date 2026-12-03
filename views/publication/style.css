@@ -123,3 +123,45 @@ td.choices, th:nth-child(n + 3) { text-align: center; }
 .help-entry { display: grid; gap: 6px; overflow-wrap: anywhere; }
 .help-fields textarea, .help-note { resize: vertical; }
 @media (max-width: 760px) { .help-layout { grid-template-columns: 1fr; } }
+
+.model-field { display: grid; grid-template-rows: auto 1fr; gap: 5px; min-width: 0; }
+.model-picker-button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0; width: 100%; font-weight: 500; text-align: start;
+}
+.model-picker-button span, .model-entry-name, .model-entry-detail {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-picker-button::after {
+  content: ""; flex: 0 0 7px; width: 7px; height: 7px; margin-inline: 3px;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.model-picker-button[aria-expanded="true"] { border-color: var(--focus); }
+.model-picker-panel {
+  position: fixed; z-index: 5; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  box-shadow: 0 12px 34px #0003;
+}
+.model-picker-filters {
+  display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+  gap: 8px; padding: 10px; border-bottom: 1px solid var(--line);
+}
+.model-picker-filters select, .model-picker-filters input { width: 100%; min-width: 0; }
+.model-picker-results { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 6px 6px; }
+.model-source h3 {
+  position: sticky; top: 0; margin: 0; padding: 7px 10px 3px; z-index: 1;
+  background: var(--surface); color: var(--muted); font-size: .83rem; overflow-wrap: anywhere;
+}
+.model-entry {
+  display: grid; width: 100%; min-height: 40px; gap: 1px; padding: 5px 10px;
+  border-color: transparent; background: transparent; text-align: start;
+}
+.model-entry:hover, .model-entry[aria-pressed="true"] { background: var(--soft); }
+.model-entry[aria-pressed="true"] { border-color: var(--focus); color: var(--accent); }
+.model-entry-detail { color: var(--muted); font-size: .81rem; font-weight: 400; }
+.model-picker-empty { padding: 12px 16px; }
+.model-picker-clear {
+  margin: 6px 10px; min-height: 32px; align-self: start;
+  color: var(--muted); font-size: .83rem; font-weight: 500;
+}

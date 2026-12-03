@@ -84,7 +84,7 @@ class HelpPageTests(unittest.TestCase):
         self.config["reviewed_descriptions"] = [{"id": f"plugin:{self.own.name}", "description": self.own.desc}]
         self.plugin._apply_config()
         snap = await self.snapshot()
-        self.assertEqual(snap["providers"], [{"id": "chat-test", "model": "Test Model"}])
+        self.assertEqual(snap["providers"], [{"id": "chat-test", "model": "Test Model", "source": ""}])
         self.context.generate_text = json.dumps({"1": "能力查询说明", "2": "https://private.example", "999": "不存在"})
         self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
         with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
@@ -105,6 +105,24 @@ class HelpPageTests(unittest.TestCase):
         self.assertNotIn("维护课表", supplied)
         self.assertNotIn("special_update", supplied)
         self.assertNotIn("私有命令", supplied)
+
+    @run_without_io
+    async def test_model_picker_sources_only_expose_source_id_and_public_metadata(self):
+        self.context.providers = [
+            SimpleNamespace(
+                provider_config={"provider_source_id": "硅基", "key": ["private-key"], "api_base": "private-address"},
+                meta=lambda: SimpleNamespace(id="硅基/qwen", model="qwen", type="fallback"),
+            ),
+            SimpleNamespace(
+                provider_config={"provider_source_id": "bad\nsource"},
+                meta=lambda: SimpleNamespace(id="older-model", model="older", type="openai_chat_completion"),
+            ),
+        ]
+        snap = await self.snapshot()
+        self.assertEqual(snap["providers"], [
+            {"id": "older-model", "model": "older", "source": "openai_chat_completion"},
+            {"id": "硅基/qwen", "model": "qwen", "source": "硅基"},
+        ])
 
     @run_without_io
     async def test_model_timeout_settings_accept_override_and_persist(self):

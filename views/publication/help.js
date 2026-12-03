@@ -1,10 +1,15 @@
+import {createModelPicker} from "./model-picker.js?v=1.9.4";
+
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.9.3";
+const EDITOR_VERSION = "v1.9.4";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
 const form = get("help-editor");
-const provider = get("help-provider");
+const provider = createModelPicker(() => {
+  dirty = true;
+  setBusy(false);
+});
 const modelTimeout = get("help-model-timeout");
 const title = get("help-title");
 const listTrigger = get("help-list-trigger");
@@ -18,7 +23,7 @@ const usageEditor = get("help-usage-editor");
 const generate = get("help-generate");
 const generateLocal = get("help-generate-local");
 const publish = get("help-publish");
-const fields = [provider, modelTimeout, title, listTrigger, pageTrigger];
+const fields = [modelTimeout, title, listTrigger, pageTrigger];
 const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
 const helpSections = [
   ["聊天命令", ["command", "command_group"]],
@@ -212,7 +217,8 @@ function setBusy(active) {
   }
   displayName.disabled = active || !data?.groups.length;
   for (const input of form.querySelectorAll("textarea, #help-listener-list button")) input.disabled = active;
-  generate.disabled = active || !provider.value || !data?.groups.length;
+  provider.setDisabled(active);
+  generate.disabled = active || !provider.available || !data?.groups.length;
   generateLocal.disabled = active || !data?.groups.length;
   publish.disabled = active || !data?.groups.length;
 }
@@ -227,17 +233,7 @@ function applySnapshot(snapshot, {keepCandidates = false} = {}) {
   notes = Object.fromEntries(Object.entries(data.draft.descriptions).filter(([id]) => ids.has(id)));
   const sources = new Set(data.groups.map(group => group.source));
   names = Object.fromEntries(Object.entries(data.draft.labels ?? {}).filter(([source]) => sources.has(source)));
-  const selected = data.draft.provider_id;
-  provider.replaceChildren(option("", "请选择模型"));
-  for (const model of data.providers) {
-    provider.append(option(model.id, model.model ? model.model + " · " + model.id : model.id));
-  }
-  if (selected && !data.providers.some(model => model.id === selected)) {
-    const unavailable = option(selected, selected + "（当前不可用）");
-    unavailable.disabled = true;
-    provider.append(unavailable);
-  }
-  provider.value = selected;
+  provider.setModels(data.providers, data.draft.provider_id);
   modelTimeout.value = String(data.draft.model_timeout_seconds ?? 50);
   title.value = data.draft.title;
   listTrigger.value = data.draft.list_triggers.join("\n");
@@ -279,6 +275,7 @@ function changeTab(showHelp) {
   get("panel-publication").hidden = showHelp;
   get("publication-actions").hidden = showHelp;
   get("panel-help").hidden = !showHelp;
+  if (!showHelp) provider.close();
   if (showHelp && !dirty) load();
 }
 
@@ -324,7 +321,7 @@ async function generateBatch(payload) {
 
 async function generateDraft(initialStrategy) {
   const local = initialStrategy === "local";
-  if (busy || !data?.groups.length || (!local && !provider.value)) return;
+  if (busy || !data?.groups.length || (!local && !provider.available)) return;
   if (!local && !modelTimeout.reportValidity()) return;
   const providerId = local ? "" : provider.value;
   const timeout = local ? {} : {model_timeout_seconds: Number(modelTimeout.value)};

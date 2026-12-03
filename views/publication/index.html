@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.9.3">
+  <link rel="stylesheet" href="./style.css?v=1.9.4">
   <script type="module" src="./app.js"></script>
-  <script type="module" src="./help.js?v=1.9.3"></script>
+  <script type="module" src="./help.js?v=1.9.4"></script>
 </head>
 <body>
   <main class="layout">
@@ -111,7 +111,13 @@
             </div>
           </div>
           <div class="settings-grid help-fields">
-            <label>AI 模型 <select id="help-provider"><option value="">请选择模型</option></select></label>
+            <div class="model-field">
+              <span id="help-provider-label">AI 模型</span>
+              <button id="help-provider" class="model-picker-button" type="button" aria-haspopup="dialog"
+                aria-expanded="false" aria-controls="help-provider-panel" aria-labelledby="help-provider-label help-provider-value">
+                <span id="help-provider-value">请选择模型</span>
+              </button>
+            </div>
             <label>每批模型超时（秒）
               <input id="help-model-timeout" type="number" min="5" max="300" step="1" value="50" required>
             </label>
@@ -162,5 +168,14 @@
       <button id="help-retry" type="button" hidden>重新读取</button>
     </section>
   </main>
+  <div id="help-provider-panel" class="model-picker-panel" role="dialog" aria-label="选择 AI 模型" hidden>
+    <div class="model-picker-filters">
+      <select id="help-provider-source" aria-label="按来源筛选模型"></select>
+      <input id="help-provider-search" type="search" aria-label="搜索模型" placeholder="搜索模型" autocomplete="off">
+    </div>
+    <div id="help-provider-results" class="model-picker-results"></div>
+    <p id="help-provider-empty" class="model-picker-empty" role="status" hidden></p>
+    <button id="help-provider-clear" class="model-picker-clear" type="button" hidden>清除选择</button>
+  </div>
 </body>
 </html>

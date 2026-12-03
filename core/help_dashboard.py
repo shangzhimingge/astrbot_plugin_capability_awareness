@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Mapping
 from uuid import uuid4
 
 from .config import VERSION
@@ -41,10 +42,16 @@ def help_providers(context):
             key = meta.id
             if type(key) is str and 0 < len(key) <= 160 and key.isprintable():
                 label = meta.model if isinstance(meta.model, str) and meta.model.isprintable() else ""
-                result[key] = label[:120]
+                config = getattr(provider, "provider_config", None)
+                configured_source = config.get("provider_source_id") if isinstance(config, Mapping) else None
+                source = next((
+                    value for value in (configured_source, getattr(meta, "type", None))
+                    if type(value) is str and 0 < len(value) <= 160 and value.isprintable() and value.strip()
+                ), "")
+                result[key] = {"id": key, "model": label[:120], "source": source}
         except Exception:
             continue
-    return [{"id": key, "model": result[key]} for key in sorted(result, key=str.casefold)]
+    return [result[key] for key in sorted(result, key=str.casefold)]
 
 
 def serialized_groups(groups):
