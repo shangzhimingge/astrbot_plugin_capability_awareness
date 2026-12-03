@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/shangzhimingge/astrbot_plugin_capability_awareness/38fafe45a477186d76edc3b03026c196468a369a/logo.png" width="156" height="156" alt="Bot 能力认知 Logo，头戴金色光环、抱着能力手册的青发 Q 版小助手" />
+  <img src="https://raw.githubusercontent.com/shangzhimingge/astrbot_plugin_capability_awareness/38fafe45a477186d76edc3b03026c196468a369a/logo.png" width="156" alt="Bot 能力认知 Logo，头戴金色光环、抱着能力手册的青发 Q 版小助手" />
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
