@@ -1,6 +1,7 @@
 """Read-only integration with AstrBot 4.29 and 4.30 registry and pipeline interfaces."""
 
 import asyncio
+from collections import defaultdict
 from collections.abc import Mapping
 from weakref import ReferenceType, ref
 
@@ -8,7 +9,7 @@ from astrbot.core import sp
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
-from astrbot.core.star.filter.event_message_type import EventMessageTypeFilter
+from astrbot.core.star.filter.event_message_type import EventMessageType, EventMessageTypeFilter
 from astrbot.core.star.filter.permission import PermissionType, PermissionTypeFilter
 from astrbot.core.star.filter.platform_adapter_type import PlatformAdapterTypeFilter
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
@@ -19,8 +20,10 @@ try:
 except ImportError:  # AstrBot 4.29 stores the settings in legacy preferences.
     resource_settings = None
 
+from .commands import command_nodes
 from .permissions import Access
 from .readme import plugin_help_evidence, plugin_readme
+from .source_help import plugin_source_evidence
 
 _REQUEST_KEY = "_capability_awareness_request"
 
@@ -73,6 +76,36 @@ class AstrBotAdapter:
     def commands():
         # Iteration retains disabled handlers, which get_handlers_by_event_type omits.
         return tuple(star_handlers_registry)
+
+    async def help_source_index(self):
+        access = await self.preview_access()
+        commands = defaultdict(dict)
+        listeners = defaultdict(set)
+        for handler, name, _, state, permission, _ in command_nodes(self, access):
+            handler_name = getattr(handler, "handler_name", None)
+            if type(handler_name) is str and state == "available" and permission == "member":
+                commands[handler.handler_module_path][name] = handler_name
+        for handler in self.commands():
+            try:
+                if not self.is_message_handler(handler) or handler.enabled is not True:
+                    continue
+                filters = handler.event_filters
+                if len(filters) == 1 and type(filters[0]) is EventMessageTypeFilter and (
+                    filters[0].event_message_type == EventMessageType.GROUP_MESSAGE
+                ):
+                    if type(handler.handler_name) is str:
+                        listeners[handler.handler_module_path].add(handler.handler_name)
+            except Exception:
+                self.debug("source help handler")
+        return commands, listeners
+
+    async def help_source(self, metadata, command_handlers, listeners):
+        base, directory = self._documentation_root(metadata)
+        if not directory or not (command_handlers or listeners):
+            return {}, []
+        return await asyncio.to_thread(
+            plugin_source_evidence, base, directory, metadata.module_path, set(command_handlers), listeners,
+        )
 
     @staticmethod
     def is_message_handler(handler):

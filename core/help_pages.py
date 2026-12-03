@@ -30,6 +30,9 @@ HELP_SECTIONS = (
 )
 _STOCK_PLUGIN = re.compile(r"^(?:这是(?:一个)?\s*)?已(?:登记|注册)的\s*AstrBot\s*插件(?:[,.，。:：;；\s]+|$)", re.I)
 _STOCK_KIND = r"(?:已注册的\s*)?(?:AstrBot\s*插件|聊天命令(?:组)?|命令(?:组)?|指令|(?:LLM|模型)\s*工具|功能)"
+_COMMAND_LEAD = re.compile(r"^(?:这是(?:一个)?\s*)?(?:已注册的\s*)?聊天命令(?:组)?(?:[,.，。:：;；·—\s]+|(?=名称))")
+_ONLY_CATEGORY = re.compile(rf"[\w -]{{1,80}}(?:中|内|里)的\s*{_STOCK_KIND}", re.I)
+_ONLY_REFERENCE = re.compile(r"(?:用于|可用于|用来)?(?:触发|使用|访问|操作)[\w -]{0,80}(?:对应|相关|相应)的?(?:功能|命令|操作)")
 
 
 class HelpGroup(NamedTuple):
@@ -85,13 +88,22 @@ def short_name(value, source=""):
 
 
 def help_note(value, name=""):
-    text = _STOCK_PLUGIN.sub("", reviewed_text(value, TEXT_LIMIT)).strip()
+    text = _STOCK_PLUGIN.sub("", reviewed_text(value, TEXT_LIMIT))
+    text = _COMMAND_LEAD.sub("", text).strip()
     brief = text.rstrip("。.!！;；").strip().casefold()
-    if not brief or brief == name.casefold() or re.fullmatch(_STOCK_KIND, brief, re.I):
+    if (
+        not brief or brief == name.casefold() or re.fullmatch(_STOCK_KIND, brief, re.I)
+        or _ONLY_CATEGORY.fullmatch(brief) or _ONLY_REFERENCE.fullmatch(brief)
+    ):
         return ""
     if name:
-        item = rf"[「『\"]?{re.escape(name.casefold())}[」』\"]?"
-        if re.fullmatch(rf"(?:用于|用来|与|和|关于)?\s*{item}\s*(?:有关|相关)?\s*(?:的?\s*{_STOCK_KIND})?", brief, re.I):
+        item = rf"[「『\"“]?{re.escape(name.casefold())}[」』\"”]?"
+        repeat = (
+            rf"(?:名称(?:为|是)|命令名(?:为|是)|用于|可用于|用来|与|和|关于)?[:：\s]*"
+            rf"(?:查看|查询|显示|参与|参加|使用|触发)?\s*{item}\s*"
+            rf"(?:有关|相关)?\s*(?:的?\s*{_STOCK_KIND})?"
+        )
+        if re.fullmatch(repeat, brief, re.I):
             return ""
     return text
 

@@ -23,6 +23,7 @@ const helpSections = [
 let data = null;
 let notes = {};
 let names = {};
+let listenerCandidates = Object.create(null);
 let dirty = false;
 let busy = false;
 
@@ -118,13 +119,22 @@ function renderEditor() {
   displayName.value = group && Object.hasOwn(names, group.source) ? names[group.source] : "";
   displayName.placeholder = group?.display_name || "";
   displayName.disabled = busy || !group;
+  const candidates = group && listenerCandidates[group.source];
+  get("help-listener-candidates").hidden = !candidates?.length;
+  const candidateList = get("help-listener-list");
+  candidateList.replaceChildren(...(candidates || []).map(candidate => {
+    const row = document.createElement("li");
+    row.textContent = [candidate.text, candidate.match, candidate.condition].filter(Boolean).join(" · ");
+    return row;
+  }));
   const entries = get("help-draft-entries");
   const content = document.createDocumentFragment();
   for (const entry of group?.entries || []) {
     const label = document.createElement("label");
     label.className = "help-entry";
     const heading = document.createElement("span");
-    heading.textContent = entry.kind === "plugin" ? "简介" : labelFor(entry) + " · " + entry.name;
+    heading.textContent = entry.kind === "plugin" ? "简介"
+      : ["command", "command_group"].includes(entry.kind) ? entry.name : labelFor(entry) + " · " + entry.name;
     const input = document.createElement("textarea");
     input.className = "help-note";
     input.rows = 2;
@@ -157,6 +167,7 @@ function setBusy(active) {
 function applySnapshot(snapshot) {
   const previousSource = data?.groups[Number(draftSelect.value)]?.source;
   data = snapshot;
+  listenerCandidates = Object.create(null);
   const ids = new Set(data.groups.flatMap(group => group.entries.map(entry => entry.id)));
   notes = Object.fromEntries(Object.entries(data.draft.descriptions).filter(([id]) => ids.has(id)));
   const sources = new Set(data.groups.map(group => group.source));
@@ -256,6 +267,7 @@ generate.addEventListener("click", async () => {
       });
       Object.assign(notes, result.descriptions);
       Object.assign(names, result.labels);
+      Object.assign(listenerCandidates, result.listener_candidates);
       generated += Object.keys(result.descriptions).length;
       renamed += Object.keys(result.labels || {}).length;
       dirty ||= generated > 0 || renamed > 0;
@@ -266,8 +278,11 @@ generate.addEventListener("click", async () => {
       message("已处理 " + result.processed + "/" + result.total + " 条能力…");
     }
     const updated = generated > 0 || renamed > 0;
-    message(updated ? "生成了 " + renamed + " 个功能名和 " + generated + " 条说明。请预览编辑后发布。"
-      : "模型未返回可用内容，仍可编辑并使用现有名称和说明。", updated ? "success" : "");
+    const candidateCount = Object.values(listenerCandidates).reduce((sum, rows) => sum + rows.length, 0);
+    const summary = updated ? "生成了 " + renamed + " 个功能名和 " + generated + " 条说明。请预览编辑后发布。"
+      : "模型未返回可用内容，仍可编辑并使用现有名称和说明。";
+    message(summary + (candidateCount ? " 找到 " + candidateCount + " 个候选群聊触发词，可在对应插件下核对。" : ""),
+      updated ? "success" : "");
   } catch (error) {
     message(error.message || "生成失败。已生成的草稿仍保留。", "error");
   } finally {

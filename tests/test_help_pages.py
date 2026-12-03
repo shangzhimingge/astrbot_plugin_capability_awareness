@@ -1,14 +1,18 @@
 import json
 import unittest
 from contextlib import asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from .support import (
     CommandFilter,
     Event,
+    EventMessageTypeFilter,
     FakeContext,
     FakePluginConfig,
+    MessageType,
     PermissionType,
     PermissionTypeFilter,
     handler,
@@ -32,6 +36,7 @@ async def no_io_timeout(_):
 class HelpPageTests(unittest.TestCase):
     def setUp(self):
         self.main, self.prefs, handlers, self.decorators = setup_plugin()
+        self.handlers = handlers
         self.own = star(PLUGIN_NAME)
         self.own.display_name = "Bot 能力认知"
         self.course = star("astrbot_plugin_course")
@@ -126,6 +131,73 @@ class HelpPageTests(unittest.TestCase):
         self.assertNotIn("私有命令", rows)
         self.assertEqual(drafted["descriptions"][f"command:{self.course.name}:本周课表"], "查看本周课程的时间和上课地点。")
         self.assertNotIn(f"tool:{self.course.name}:lookup_schedule", drafted["descriptions"])
+
+    @run_without_io
+    async def test_generation_uses_registered_source_and_keeps_listener_candidates_in_editor(self):
+        self.course.root_dir_name = self.course.name
+        self.handlers[0].handler_name = "schedule"
+        self.handlers[1].handler_name = "admin_schedule"
+        listener = handler(self.course, EventMessageTypeFilter(MessageType.GROUP_MESSAGE))
+        listener.handler_name = "listen"
+        self.handlers.append(listener)
+
+        async def local_thread(operation, *args):
+            return operation(*args)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / self.course.name
+            root.mkdir()
+            (root / "main.py").write_text(
+                """
+class Plugin:
+    async def schedule(self, event):
+        '查看本周课程和上课地点。'
+        return event.image_result(self.unrelated_path)
+
+    async def admin_schedule(self, event):
+        'HIDDEN_ADMIN_DETAILS'
+
+    async def listen(self, event):
+        msg = event.get_message_str().strip()
+        if msg == "课表速查":
+            return event.plain_result("课程安排")
+""",
+                encoding="utf-8",
+            )
+            snap = await self.snapshot()
+            self.main.request.payload = {"revision": snap["revision"], "provider_id": "chat-test", "offset": 0}
+            self.context.generate_text = "{}"
+            adapter_globals = self.plugin._adapter.help_source.__func__.__globals__
+            with patch.dict(adapter_globals, {"get_astrbot_plugin_path": lambda: tmp}):
+                with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+                    with patch.object(help_dashboard.asyncio, "to_thread", local_thread):
+                        code, drafted = await self.plugin.generate_help()
+        self.assertEqual(code, 200)
+        prompt = self.context.generation_calls[-1]["prompt"]
+        rows = {row["name"]: row for row in json.loads(prompt)}
+        self.assertNotIn("HIDDEN_ADMIN_DETAILS", prompt)
+        self.assertNotIn("unrelated_path", prompt)
+        self.assertNotIn("课表速查", prompt)
+        self.assertEqual(rows["本周课表"]["source_notes"], ["查看本周课程和上课地点。"])
+        self.assertEqual(rows["本周课表"]["message_types"], ["图片"])
+        self.assertEqual(drafted["descriptions"][f"command:{self.course.name}:本周课表"], "查看本周课程和上课地点。")
+        self.assertEqual(drafted["listener_candidates"], {
+            self.course.name: [{"text": "课表速查", "match": "完整匹配"}],
+        })
+
+    def test_discards_screenshot_templates_but_keeps_meaningful_details(self):
+        cases = (
+            ("聊天命令,名称为「同步分数」。", "同步分数"),
+            ("聊天命令,用于听贝斯。", "听贝斯"),
+            ("聊天命令，用于查看本地猜歌排行榜。", "本地猜歌排行榜"),
+            ("聊天命令,用于参与猜歌。", "猜歌"),
+            ("多类型消息发送插件中的聊天命令。", "music"),
+            ("聊天命令,用于触发多类型消息发送中的对应功能。", "rps"),
+        )
+        for note, name in cases:
+            self.assertEqual(help_pages.help_note(note, name), "")
+        self.assertEqual(help_pages.help_note("聊天命令，随机播放一首钢琴曲。", "听钢琴"), "随机播放一首钢琴曲。")
+        self.assertEqual(help_pages.help_note("查看所有游戏模式的正确率排名。", "查看统计"), "查看所有游戏模式的正确率排名。")
 
     @run_without_io
     async def test_existing_help_page_removes_boilerplate_without_regenerating(self):

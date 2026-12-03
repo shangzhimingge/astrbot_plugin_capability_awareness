@@ -14,6 +14,9 @@ BATCH_SIZE = 20
 SYSTEM_PROMPT = (
     "你是中文软件帮助文案编辑。输入是 AstrBot 已公开的能力条目数组，"
     "每条包含 slot、插件、名称、类别和元数据说明。documentation 是本条对应的本地文档摘录。"
+    "source_notes 是注册处理函数的简短文档字符串；message_types 是该函数可能使用的消息类型，"
+    "用于解释可确认的效果。仅有纯文本等宽泛类型时省略说明，不据此推断参数、权限或实现。"
+    "若源码和 README 的叙述不同，优先写两者都能支持的部分。"
     "优先用文档说明功能做什么、命令适合在什么情况下使用以及使用后的结果。"
     "简介写一两句实际用途；命令说明直接写动作或结果，不重复命令名，不加‘聊天命令’等类别。"
     "避免‘已登记的 AstrBot 插件’、‘与某某相关’、‘用于某某的命令’等套话。"
@@ -72,11 +75,14 @@ def parse_generated(output, batch):
     for slot, item in enumerate(batch, 1):
         content = notes.get(str(slot))
         name = item.get("name", "")
-        documentation = item.get("documentation", ())
+        evidence = (*item.get("documentation", ()), *item.get("source_notes", ()))
+        types = item.get("message_types", ())
         candidate = content.get("description") if isinstance(content, dict) else content
-        note = help_note(candidate, name) if item.get("description") or documentation else ""
+        note = help_note(candidate, name) if item.get("description") or evidence or any(
+            part != "纯文本" for part in types
+        ) else ""
         if not note:
-            note = next((text for line in documentation if (text := help_note(line, name))), "")
+            note = next((text for line in evidence if (text := help_note(line, name))), "")
         if note:
             descriptions[item["id"]] = note
         if "public_features" in item and isinstance(content, dict):
@@ -147,11 +153,11 @@ class HelpDashboard:
             raise DashboardError("生成进度已失效，请重新开始。")
 
         batch = entries[offset:offset + BATCH_SIZE]
-        await self._add_documentation(batch)
+        listener_candidates = await self._add_documentation(batch)
         records = [
             {"slot": slot, "plugin": item["plugin"], "name": item["name"],
              "kind": item["kind"], "description": item["description"][:350],
-             **{key: item[key] for key in ("public_features", "documentation") if key in item}}
+             **{key: item[key] for key in ("public_features", "documentation", "source_notes", "message_types") if key in item}}
             for slot, item in enumerate(batch, 1)
         ]
         try:
@@ -171,6 +177,7 @@ class HelpDashboard:
         return {
             "descriptions": notes,
             "labels": labels,
+            "listener_candidates": listener_candidates,
             "processed": next_offset,
             "total": len(entries),
             "next_offset": next_offset if next_offset < len(entries) else None,
@@ -178,6 +185,13 @@ class HelpDashboard:
 
     async def _add_documentation(self, batch):
         by_name, _ = self.plugin.catalog.discovery.plugins()
+        adapter = self.plugin._adapter
+        try:
+            command_index, listener_index = await adapter.help_source_index()
+        except Exception:
+            self.plugin._debug("help source registry")
+            command_index, listener_index = {}, {}
+        candidates = {}
         for source in dict.fromkeys(item["source"] for item in batch):
             plugin = by_name.get(source)
             if not plugin or not plugin.active:
@@ -188,15 +202,35 @@ class HelpDashboard:
             if not commands and not include_overview:
                 continue
             try:
-                overview, notes = await self.plugin._adapter.help_documentation(plugin.metadata, commands, include_overview)
+                overview, notes = await adapter.help_documentation(plugin.metadata, commands, include_overview)
             except Exception:
                 self.plugin._debug("help documentation")
-                continue
+                overview, notes = (), {}
+            module = plugin.metadata.module_path
+            handlers = {
+                name: handler for name, handler in command_index.get(module, {}).items() if name in commands
+            }
+            listeners = listener_index.get(module, set()) if include_overview else set()
+            try:
+                evidence, triggers = await adapter.help_source(plugin.metadata, set(handlers.values()), listeners)
+            except Exception:
+                self.plugin._debug("help source")
+                evidence, triggers = {}, []
+            if triggers:
+                candidates[source] = triggers
             for item in rows:
                 if item["kind"] == "plugin" and overview:
                     item["documentation"] = overview
                 elif item["kind"] in ("command", "command_group") and (text := notes.get(item["name"])):
                     item["documentation"] = (text,)
+                if item["kind"] not in ("command", "command_group"):
+                    continue
+                source_notes, message_types = evidence.get(handlers.get(item["name"]), ((), ()))
+                if source_notes:
+                    item["source_notes"] = source_notes
+                if message_types:
+                    item["message_types"] = message_types
+        return candidates
 
     async def publish(self, payload):
         if not isinstance(payload, dict) or set(payload) != {"revision", "draft"}:

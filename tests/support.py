@@ -86,6 +86,10 @@ class PermissionTypeFilter:
 class EventMessageTypeFilter:
     message_type: MessageType
 
+    @property
+    def event_message_type(self):
+        return self.message_type
+
     def filter(self, event, _):
         return self.message_type is event.get_message_type()
 
@@ -319,7 +323,9 @@ def setup_plugin():
         "astrbot.core.star.star": {"star_map": {}},
         "astrbot.core.star.filter.command": {"CommandFilter": CommandFilter},
         "astrbot.core.star.filter.command_group": {"CommandGroupFilter": CommandGroupFilter},
-        "astrbot.core.star.filter.event_message_type": {"EventMessageTypeFilter": EventMessageTypeFilter},
+        "astrbot.core.star.filter.event_message_type": {
+            "EventMessageType": MessageType, "EventMessageTypeFilter": EventMessageTypeFilter,
+        },
         "astrbot.core.star.filter.permission": {
             "PermissionType": PermissionType, "PermissionTypeFilter": PermissionTypeFilter,
         },
