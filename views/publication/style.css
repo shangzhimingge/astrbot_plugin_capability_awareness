@@ -110,6 +110,8 @@ td.choices, th:nth-child(n + 3) { text-align: center; }
 .help-content { padding: 16px 18px; }
 .help-content > p { margin-top: 4px; font-size: .88rem; }
 .preview-control { margin-block: 12px; }
+.help-draft-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-block: 12px; }
+.help-draft-actions .preview-control { flex: 1 1 180px; margin: 0; }
 #help-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 34rem; overflow: auto; background: var(--soft); padding: 12px; border-radius: 8px; }
 #help-listener-candidates { margin-block: 12px; padding: 10px 12px; background: var(--soft); border-radius: 8px; }
 #help-listener-candidates h3 { font-size: 1rem; }

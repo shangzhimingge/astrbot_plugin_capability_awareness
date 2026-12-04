@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.9.4">
+  <link rel="stylesheet" href="./style.css?v=1.9.5">
   <script type="module" src="./app.js"></script>
-  <script type="module" src="./help.js?v=1.9.4"></script>
+  <script type="module" src="./help.js?v=1.9.5"></script>
 </head>
 <body>
   <main class="layout">
@@ -143,7 +143,10 @@
             <h2 id="help-draft-title">编辑帮助</h2>
             <p>已注册命令来自 AstrBot 的登记记录。监听触发词可在下方补充用法。</p>
             <p id="help-version"></p>
-            <label class="preview-control">功能 <select id="help-draft-selection"></select></label>
+            <div class="help-draft-actions">
+              <label class="preview-control">功能 <select id="help-draft-selection"></select></label>
+              <button id="help-generate-plugin" type="button" disabled>仅生成此插件</button>
+            </div>
             <label class="preview-control">列表显示名
               <input id="help-display-name" class="help-note" type="text" maxlength="16">
             </label>

@@ -107,6 +107,71 @@ class HelpPageTests(unittest.TestCase):
         self.assertNotIn("私有命令", supplied)
 
     @run_without_io
+    async def test_generate_new_public_plugin_across_batches_preserves_published_help(self):
+        original = await self.snapshot()
+        code, saved = await self.publish(original, labels={self.course.name: "查课表"})
+        self.assertEqual(code, 200)
+        self.assertNotEqual(original["draft_revision"], saved["draft_revision"])
+
+        weather = star("astrbot_plugin_weather", desc="查询实时天气和预报")
+        weather.display_name = "城市天气"
+        self.context.stars.append(weather)
+        self.handlers.extend(handler(weather, CommandFilter(f"城市天气{i:02d}")) for i in range(12))
+        self.config["public_entries"] += [f"plugin:{weather.name}", f"command:{weather.name}:*"]
+        self.plugin._apply_config()
+        snapshot = await self.snapshot()
+        self.assertNotEqual(snapshot["revision"], saved["revision"])
+        self.assertEqual(snapshot["draft_revision"], saved["draft_revision"])
+
+        request = {"revision": saved["revision"], "provider_id": "chat-test", "offset": 0, "source": weather.name}
+        self.main.request.payload = request
+        self.assertEqual((await self.plugin.generate_help())[0], 409)
+        request["revision"] = snapshot["revision"]
+        self.context.generate_text = json.dumps({"1": {"label": "查天气"}})
+        docs = AsyncMock(return_value=(("查看实时天气和未来几天的预报。",), {}))
+        results = []
+        with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+            with patch.object(self.plugin._adapter, "help_documentation", docs):
+                for offset in (0, 10):
+                    self.main.request.payload = dict(request, offset=offset)
+                    code, generated = await self.plugin.generate_help()
+                    self.assertEqual(code, 200)
+                    results.append(generated)
+
+        self.assertEqual([(r["processed"], r["total"], r["next_offset"]) for r in results], [
+            (10, 13, 10), (13, 13, None),
+        ])
+        self.assertEqual(results[0]["labels"], {weather.name: "查天气"})
+        self.assertEqual(results[0]["descriptions"], {
+            f"plugin:{weather.name}": "查看实时天气和未来几天的预报。",
+        })
+        supplied = [row for call in self.context.generation_calls for row in json.loads(call["prompt"])]
+        self.assertEqual([row["plugin"] for row in supplied], ["城市天气"] * 13)
+        self.assertTrue(all(call.args[0] is weather for call in docs.await_args_list))
+        self.assertEqual((await self.snapshot())["draft"], saved["draft"])
+        self.assertEqual(self.config.writes, 1)
+
+    @run_without_io
+    async def test_scoped_generation_rejects_nonpublic_targets_and_supports_local_mode(self):
+        disabled = star("astrbot_plugin_disabled", active=False)
+        self.context.stars.append(disabled)
+        self.config["public_entries"].append(f"plugin:{disabled.name}")
+        self.plugin._apply_config()
+        snapshot = await self.snapshot()
+        request = {"revision": snapshot["revision"], "provider_id": "", "offset": 0, "strategy": "local"}
+        for source in (self.other.name, disabled.name, "missing", "", None, [self.course.name]):
+            with self.subTest(source=source):
+                self.main.request.payload = dict(request, source=source)
+                self.assertEqual((await self.plugin.generate_help())[0], 400)
+
+        self.main.request.payload = dict(request, source=self.course.name)
+        code, generated = await self.plugin.generate_help()
+        self.assertEqual((code, generated["mode"], generated["total"]), (200, "local", 3))
+        self.assertIsNone(generated["next_offset"])
+        self.assertEqual(self.context.generation_calls, [])
+        self.assertEqual(self.config.writes, 0)
+
+    @run_without_io
     async def test_model_picker_sources_only_expose_source_id_and_public_metadata(self):
         self.context.providers = [
             SimpleNamespace(

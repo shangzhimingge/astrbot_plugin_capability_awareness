@@ -120,6 +120,7 @@ class HelpDashboard:
     async def snapshot(self):
         groups = serialized_groups(await self.plugin.catalog.help_groups())
         draft = read_help(self.plugin.config)
+        draft_revision = revision(draft)
         entry_names = {entry["id"]: entry["name"] for group in groups for entry in group["entries"]}
         draft["descriptions"] = {
             key: note for key, value in draft["descriptions"].items()
@@ -135,6 +136,7 @@ class HelpDashboard:
             "groups": groups,
             "providers": help_providers(self.plugin.context),
             "draft": draft,
+            "draft_revision": draft_revision,
             "description_limit": limit,
             "revision": revision({"draft": draft, "groups": groups, "description_limit": limit}),
         }
@@ -149,7 +151,7 @@ class HelpDashboard:
         if isinstance(payload, dict) and payload.keys() == {"ticket"}:
             return self.batch_status(payload["ticket"], owner)
         required = {"revision", "provider_id", "offset"}
-        allowed = required | {"strategy", "model_timeout_seconds", "defer"}
+        allowed = required | {"strategy", "model_timeout_seconds", "defer", "source"}
         if not isinstance(payload, dict) or not required <= payload.keys() <= allowed:
             raise DashboardError("生成功能帮助的请求格式无效。")
         strategy = payload.get("strategy", "model")
@@ -206,6 +208,14 @@ class HelpDashboard:
 
     async def _generate(self, payload, strategy):
         data = await self.validated_snapshot(payload)
+        groups = data["groups"]
+        if "source" in payload:
+            source = payload["source"]
+            if type(source) is not str or not source:
+                raise DashboardError("请选择要生成帮助的插件。")
+            groups = [group for group in groups if group["source"] == source]
+            if not groups:
+                raise DashboardError("指定插件没有可公开的能力。请先保存公开范围。")
         timeout = payload.get("model_timeout_seconds", data["draft"]["model_timeout_seconds"])
         provider_id = payload["provider_id"]
         if type(provider_id) is not str or (
@@ -214,7 +224,7 @@ class HelpDashboard:
             raise DashboardError("请选择当前可用的聊天模型。")
 
         entries = []
-        for group in data["groups"]:
+        for group in groups:
             features = [entry["name"] for entry in group["entries"][:6]]
             display_name = group["display_name"]
             hint = group["label"] if display_name == FALLBACK_NAME else display_name

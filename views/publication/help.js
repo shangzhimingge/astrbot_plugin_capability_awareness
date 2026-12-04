@@ -1,7 +1,7 @@
-import {createModelPicker} from "./model-picker.js?v=1.9.4";
+import {createModelPicker} from "./model-picker.js?v=1.9.5";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.9.4";
+const EDITOR_VERSION = "v1.9.5";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -22,6 +22,7 @@ const usageScope = get("help-usage-scope");
 const usageEditor = get("help-usage-editor");
 const generate = get("help-generate");
 const generateLocal = get("help-generate-local");
+const generatePlugin = get("help-generate-plugin");
 const publish = get("help-publish");
 const fields = [modelTimeout, title, listTrigger, pageTrigger];
 const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
@@ -220,44 +221,71 @@ function setBusy(active) {
   provider.setDisabled(active);
   generate.disabled = active || !provider.available || !data?.groups.length;
   generateLocal.disabled = active || !data?.groups.length;
+  generatePlugin.disabled = active || !data?.groups[Number(draftSelect.value)]?.source;
   publish.disabled = active || !data?.groups.length;
 }
 
-function applySnapshot(snapshot, {keepCandidates = false} = {}) {
+function refreshFields(saved, valid, edited, previous) {
+  const fields = {...saved, ...edited};
+  if (previous) {
+    for (const key of Object.keys(previous)) {
+      if (!Object.hasOwn(edited, key)) delete fields[key];
+    }
+  }
+  return Object.fromEntries(Object.entries(fields).filter(([key]) => valid.has(key)));
+}
+
+function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {}) {
   const previousSource = data?.groups[Number(draftSelect.value)]?.source;
+  const previewSource = data?.groups[Number(previewSelect.value)]?.source;
+  const previousDraft = keepEdits ? data.draft : null;
+  if (keepEdits && snapshot.draft_revision !== data.draft_revision) {
+    throw new Error("已发布的帮助有变动，当前编辑仍保留。请确认后重新读取。");
+  }
   data = snapshot;
-  if (!keepCandidates) listenerCandidates = Object.create(null);
-  usageDraft = Object.assign(Object.create(null), data.draft.usage_notes);
   get("help-version").textContent = "编辑器 " + EDITOR_VERSION + " · 后端 " + (data.version || "未知");
   const ids = new Set(data.groups.flatMap(group => group.entries.map(entry => entry.id)));
-  notes = Object.fromEntries(Object.entries(data.draft.descriptions).filter(([id]) => ids.has(id)));
   const sources = new Set(data.groups.map(group => group.source));
-  names = Object.fromEntries(Object.entries(data.draft.labels ?? {}).filter(([source]) => sources.has(source)));
-  provider.setModels(data.providers, data.draft.provider_id);
-  modelTimeout.value = String(data.draft.model_timeout_seconds ?? 50);
-  title.value = data.draft.title;
-  listTrigger.value = data.draft.list_triggers.join("\n");
-  pageTrigger.value = data.draft.help_triggers.join("\n");
+  const usageSources = new Set(data.groups.filter(group => group.entries.some(entry => entry.kind === "plugin"))
+    .map(group => group.source));
+  const saved = data.draft;
+  notes = refreshFields(saved.descriptions, ids, keepEdits ? notes : null, previousDraft?.descriptions);
+  names = refreshFields(saved.labels, sources, keepEdits ? names : null, previousDraft?.labels);
+  usageDraft = Object.assign(Object.create(null),
+    refreshFields(saved.usage_notes, usageSources, keepEdits ? usageDraft : null, previousDraft?.usage_notes));
+  listenerCandidates = Object.assign(Object.create(null),
+    refreshFields({}, usageSources, keepCandidates ? listenerCandidates : null));
+  provider.setModels(data.providers, keepEdits ? provider.value : saved.provider_id);
+  if (!keepEdits) {
+    modelTimeout.value = String(saved.model_timeout_seconds ?? 50);
+    title.value = saved.title;
+    listTrigger.value = saved.list_triggers.join("\n");
+    pageTrigger.value = saved.help_triggers.join("\n");
+    dirty = false;
+  }
   renderGroupOptions();
   const previousIndex = data.groups.findIndex(group => group.source === previousSource);
   if (previousIndex >= 0) draftSelect.value = String(previousIndex);
-  previewSelect.value = "list";
+  else draftSelect.selectedIndex = 0;
+  const previewIndex = keepEdits ? data.groups.findIndex(group => group.source === previewSource) : -1;
+  previewSelect.value = previewIndex >= 0 ? String(previewIndex) : "list";
   form.hidden = false;
   get("help-retry").hidden = true;
-  dirty = false;
   renderEditor();
   renderPreview();
 }
 
-async function load() {
+async function load({keepEdits = false, keepCandidates = false} = {}) {
   if (busy) return;
   setBusy(true);
   message("正在读取已发布内容和公开目录…");
   try {
     await bridge.ready();
-    applySnapshot(await bridge.apiGet("help"));
+    applySnapshot(await bridge.apiGet("help"), {keepEdits, keepCandidates});
     if (data.version !== EDITOR_VERSION) {
       message("编辑器与插件后端版本不同，请关闭并重新打开插件页面。", "error");
+    } else if (keepEdits) {
+      message("已刷新公开目录，当前草稿已保留。");
     } else {
       message(data.draft.published ? "已发布。下方修改保存后生效。" : "尚未发布。可先生成或编辑草稿。");
     }
@@ -276,12 +304,12 @@ function changeTab(showHelp) {
   get("publication-actions").hidden = showHelp;
   get("panel-help").hidden = !showHelp;
   if (!showHelp) provider.close();
-  if (showHelp && !dirty) load();
+  if (showHelp) load({keepEdits: dirty, keepCandidates: true});
 }
 
 publicationTab.addEventListener("click", () => changeTab(false));
 helpTab.addEventListener("click", () => changeTab(true));
-get("help-retry").addEventListener("click", load);
+get("help-retry").addEventListener("click", () => load());
 get("help-refresh").addEventListener("click", () => {
   if (!dirty || window.confirm("重新读取会放弃未发布的编辑，继续吗？")) load();
 });
@@ -307,6 +335,7 @@ draftSelect.addEventListener("change", () => {
   previewSelect.value = draftSelect.value;
   renderEditor();
   renderPreview();
+  setBusy(false);
 });
 
 async function generateBatch(payload) {
@@ -319,13 +348,15 @@ async function generateBatch(payload) {
   }
 }
 
-async function generateDraft(initialStrategy) {
+async function generateDraft(initialStrategy, group) {
   const local = initialStrategy === "local";
   if (busy || !data?.groups.length || (!local && !provider.available)) return;
   if (!local && !modelTimeout.reportValidity()) return;
   const providerId = local ? "" : provider.value;
   const timeout = local ? {} : {model_timeout_seconds: Number(modelTimeout.value)};
-  const button = local ? generateLocal : generate;
+  const button = group ? generatePlugin : local ? generateLocal : generate;
+  const scope = group ? {source: group.source} : {};
+  const target = group ? "「" + groupName(group) + "」：" : "";
   const previous = button.textContent;
   let strategy = initialStrategy;
   let offset = 0;
@@ -334,14 +365,21 @@ async function generateDraft(initialStrategy) {
   let localRows = 0;
   let modelIssue = "";
   const foundCandidates = Object.create(null);
+  const otherCandidates = Object.assign(Object.create(null), group ? listenerCandidates : null);
+  if (group) {
+    delete otherCandidates[group.source];
+    previewSelect.value = draftSelect.value;
+    renderPreview();
+  }
   setBusy(true);
   button.textContent = "正在生成中…";
   button.setAttribute("aria-busy", "true");
-  message(local ? "正在整理本地资料…" : "正在用所选模型生成草稿，每批最长 " + timeout.model_timeout_seconds + " 秒…");
+  message(target + (local ? "正在整理本地资料…"
+    : "正在用所选模型生成草稿，每批最长 " + timeout.model_timeout_seconds + " 秒…"));
   try {
     while (offset !== null) {
       const result = await generateBatch({
-        revision: data.revision, provider_id: providerId, offset, strategy, ...timeout,
+        revision: data.revision, provider_id: providerId, offset, strategy, ...timeout, ...scope,
       });
       if (result.mode !== "model") localRows += result.processed - offset;
       if (result.mode === "model_error") modelIssue = "模型调用失败";
@@ -353,7 +391,7 @@ async function generateDraft(initialStrategy) {
       }
       Object.assign(names, result.labels);
       Object.assign(foundCandidates, result.listener_candidates);
-      listenerCandidates = foundCandidates;
+      listenerCandidates = Object.assign(Object.create(null), otherCandidates, foundCandidates);
       renamed += Object.keys(result.labels).length;
       dirty ||= generated > 0 || renamed > 0;
       offset = result.next_offset;
@@ -363,9 +401,9 @@ async function generateDraft(initialStrategy) {
       renderPreview();
       const progress = strategy === "local" ? "正在整理本地资料，"
         : result.mode === "timeout" ? "本批超时，下一批将减少条目，" : "";
-      message(progress + "已处理 " + result.processed + "/" + result.total + " 条能力…");
+      message(target + progress + "已处理 " + result.processed + "/" + result.total + " 条能力…");
     }
-    const candidateGroups = Object.values(listenerCandidates).filter(rows => rows.length);
+    const candidateGroups = Object.values(foundCandidates).filter(rows => rows.length);
     const candidateCount = candidateGroups.reduce((sum, rows) => sum + rows.length, 0);
     const outcome = generated || renamed ? "新增或更新 " + renamed + " 个功能名和 " + generated + " 条说明。"
       : "现有草稿已保留。";
@@ -374,7 +412,7 @@ async function generateDraft(initialStrategy) {
     const candidates = candidateCount
       ? " 在 " + candidateGroups.length + " 个插件中找到 " + candidateCount + " 个候选触发词，已在下拉列表中标记。"
       : "";
-    message(fallback + outcome + candidates + " 请预览后发布。", "success");
+    message(target + fallback + outcome + candidates + " 请预览后发布。", "success");
   } catch (error) {
     message(error.message || "生成失败。已生成的草稿仍保留。", "error");
   } finally {
@@ -386,6 +424,10 @@ async function generateDraft(initialStrategy) {
 
 generate.addEventListener("click", () => generateDraft("model"));
 generateLocal.addEventListener("click", () => generateDraft("local"));
+generatePlugin.addEventListener("click", () => {
+  const group = data?.groups[Number(draftSelect.value)];
+  if (group?.source) generateDraft(provider.available ? "model" : "local", group);
+});
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
