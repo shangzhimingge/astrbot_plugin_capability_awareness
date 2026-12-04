@@ -565,11 +565,16 @@ class Plugin:
     @run_without_io
     async def test_image_output_persists_strict_bool_and_legacy_omission_preserves_value(self):
         snap = await self.snapshot()
+        self.assertTrue(snap["draft"]["image_output"])
+        self.config["help_pages"] = {"image_output": False}
+        self.plugin._apply_config()
+        snap = await self.snapshot()
         self.assertFalse(snap["draft"]["image_output"])
-        code, saved = await self.publish(snap, image_output=True)
+
+        code, saved = await self.publish(snap, image_output=False)
         self.assertEqual(code, 200)
-        self.assertIs(saved["draft"]["image_output"], True)
-        self.assertIs(self.config["help_pages"]["image_output"], True)
+        self.assertIs(saved["draft"]["image_output"], False)
+        self.assertIs(self.config["help_pages"]["image_output"], False)
 
         snap = await self.snapshot()
         self.main.request.payload = {"revision": snap["revision"], "draft": {
@@ -578,7 +583,7 @@ class Plugin:
         }}
         code, legacy_saved = await self.plugin.publish_help()
         self.assertEqual(code, 200)
-        self.assertIs(legacy_saved["draft"]["image_output"], True)
+        self.assertIs(legacy_saved["draft"]["image_output"], False)
 
         snap = await self.snapshot()
         self.assertEqual((await self.publish(snap, image_output=1))[0], 400)

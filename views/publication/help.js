@@ -1,7 +1,7 @@
-import {createModelPicker} from "./model-picker.js?v=1.10.0";
+import {createModelPicker} from "./model-picker.js?v=1.10.1";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.10.0";
+const EDITOR_VERSION = "v1.10.1";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");

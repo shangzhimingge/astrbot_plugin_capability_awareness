@@ -108,7 +108,7 @@ def read_help(config):
     model_timeout = raw.get("model_timeout_seconds")
     return {
         "published": raw.get("published") is True,
-        "image_output": raw.get("image_output") is True,
+        "image_output": raw.get("image_output", True) is True,
         "title": reviewed_text(raw.get("title"), 60) or DEFAULT_TITLE,
         "provider_id": raw.get("provider_id") if type(raw.get("provider_id")) is str else "",
         "model_timeout_seconds": model_timeout if valid_model_timeout(model_timeout) else MODEL_TIMEOUT_DEFAULT,
