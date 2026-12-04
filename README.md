@@ -228,3 +228,7 @@ node --test tests/test_publication_rules.mjs
 - 增加隔离环境下的公开条目预览与 GCP 端到端测试。
 
 项目使用 [MIT License](LICENSE)。
+
+## 形象参考
+
+本仓库的 Logo（`logo.png`）与功能列表、插件帮助卡片中的吉祥物，均参考了 AstrBot 的 seio 娘形象。参考项目注明表情包素材画师为 **@失效药片**。 [AstrBot seio娘表情包](https://github.com/AstrBotDevs/astrbot-seio-stickers)
