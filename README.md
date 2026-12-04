@@ -16,7 +16,8 @@
     <a href="#webui-使用">WebUI 使用</a> ·
     <a href="#llm-查询工具">LLM 查询工具</a> ·
     <a href="#配置">配置参考</a> ·
-    <a href="#兼容性">兼容性</a>
+    <a href="#兼容性">兼容性</a> ·
+    <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
 
