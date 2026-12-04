@@ -3,7 +3,7 @@
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
-    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.10.1-blue.svg" alt="Version v1.10.1" /></a>
+    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.10.2-blue.svg" alt="Version v1.10.2" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%3E%3D4.29.0-orange.svg" alt="AstrBot 4.29.0+" /></a>
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+" /></a>
@@ -100,7 +100,7 @@
 
 如果两组都设置为「帮助」，则 `帮助` 显示总表，`帮助 2` 查看第 2 个功能，`帮助 第2页` 翻到总表第 2 页，`帮助 2 3` 查看第 2 个功能的帮助第 3 页。
 
-功能列表和帮助走 AstrBot 的正常回复链。图片模式在本地用系统中文字体渲染卡片，沿用当前会话的可见内容和翻页指令。缺少可用字体或渲染失败时会发送对应的文字页。AstrBot 官方 Docker 镜像包含 Noto CJK 字体。
+功能列表和帮助走 AstrBot 的正常回复链。图片模式在本地用系统中文字体渲染卡片，高度随内容调整。超过单张图片的高度上限时，仍可通过原有指令翻页。缺少可用字体或渲染失败时会发送对应的文字页。AstrBot 官方 Docker 镜像包含 Noto CJK 字体。
 
 文字模式可继续交给文转图片插件处理。转换取决于输出插件是否处理普通插件回复，以及当前页是否达到它的转换阈值。
 

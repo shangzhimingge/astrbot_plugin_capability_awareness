@@ -7,13 +7,12 @@ from threading import BoundedSemaphore
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .help_pages import HELP_SECTIONS, HelpPage
+from .help_pages import (
+    IMAGE_HEADER_FOOTER_SPACE, IMAGE_MAX_HEIGHT as MAX_HEIGHT, IMAGE_SECTION_NAMES,
+    IMAGE_WIDTH as WIDTH, HelpPage, image_rows,
+)
 
-WIDTH = 1080
-MAX_HEIGHT = 2400
-MAX_ROWS = 24
-MAX_BODY_CHARS = 760
-LEFT = 58
+LEFT = 64
 RIGHT = WIDTH - LEFT
 INNER_WIDTH = RIGHT - LEFT
 INK = "#252345"
@@ -23,7 +22,6 @@ TEAL = "#126e77"
 EDGE = "#ddd7f5"
 _SLOTS = BoundedSemaphore(2)
 _NUMBER = re.compile(r"(\d+)\. (.*)")
-_SECTIONS = {heading for heading, _ in HELP_SECTIONS} | {"群聊用法", "使用示例"}
 _FONT_PATHS = (
     ("C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyhbd.ttc"),
     ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
@@ -72,9 +70,9 @@ def _sparkle(draw, x, y, radius, color):
     draw.polygon(points, fill=color)
 
 
-def _hero(image, draw, heading, title, small):
+def _hero(image, draw, heading, title):
     lines = _wrap(heading, title, INNER_WIDTH - 312)
-    height = max(216, 90 + 55 * len(lines))
+    height = max(216, 50 + 60 * len(lines))
     top = 40
     wash = Image.linear_gradient("L").rotate(90).resize((INNER_WIDTH, height))
     palette = Image.composite(
@@ -97,18 +95,14 @@ def _hero(image, draw, heading, title, small):
         image.paste(mascot, (RIGHT - 128 - mascot.width // 2, top + (height - mascot.height) // 2), mascot)
     except (OSError, ValueError):
         pass
-    brand_x = LEFT + 32
-    brand = "Bot 能力认知"
-    brand_width = round(small.getlength(brand)) + 30
-    draw.rounded_rectangle((brand_x, top + 24, brand_x + brand_width, top + 62), 17, fill="#faf6ff")
-    draw.text((brand_x + 15, top + 33), brand, font=small, fill=VIOLET, anchor="lt")
-    title_y = top + max(79, (height - 55 * len(lines)) // 2 + 22)
-    _draw_lines(draw, lines, brand_x, title_y, title, INK, 55)
+    title_x = LEFT + 32
+    title_y = top + max(25, (height - 60 * len(lines)) // 2)
+    _draw_lines(draw, lines, title_x, title_y, title, INK, 60)
     return top + height + 25
 
 
 def _tiles(draw, lines, y, body, small):
-    gap = 16
+    gap = 18
     width = (INNER_WIDTH - gap) // 2
     for offset in range(0, len(lines), 2):
         items = []
@@ -118,15 +112,15 @@ def _tiles(draw, lines, y, body, small):
                 raise ValueError("Invalid numbered help entry")
             number, name = match.groups()
             items.append((number, _wrap(name, body, width - 96)))
-        height = max(69, 22 + 35 * max(len(label) for _, label in items))
+        height = max(76, 24 + 40 * max(len(label) for _, label in items))
         for col, (number, label) in enumerate(items):
             x = LEFT + col * (width + gap)
             draw.rounded_rectangle((x, y, x + width, y + height), 17, fill="#fcfaff", outline=EDGE, width=2)
             tint, color = ("#eee4ff", VIOLET) if col == 0 else ("#ddf6f8", TEAL)
-            draw.rounded_rectangle((x + 13, y + 14, x + 70, y + 55), 13, fill=tint)
-            draw.text((x + 41, y + 35), number, font=small, fill=color, anchor="mm")
-            _draw_lines(draw, label, x + 82, y + (height - 35 * len(label)) // 2 + 3, body, INK, 35)
-        y += height + 12
+            draw.rounded_rectangle((x + 14, y + 16, x + 76, y + 60), 13, fill=tint)
+            draw.text((x + 45, y + 38), number, font=small, fill=color, anchor="mm")
+            _draw_lines(draw, label, x + 90, y + (height - 40 * len(label)) // 2 + 3, body, INK, 40)
+        y += height + 14
     return y
 
 
@@ -134,7 +128,7 @@ def _detail(draw, lines, y, body, strong, small):
     for line in lines:
         if not line:
             y += 13
-        elif line in _SECTIONS:
+        elif line in IMAGE_SECTION_NAMES:
             draw.rounded_rectangle((LEFT + 2, y + 4, LEFT + 9, y + 29), 4, fill="#56b8c3")
             draw.text((LEFT + 21, y + 1), line, font=strong, fill=VIOLET, anchor="lt")
             y += 42
@@ -154,28 +148,31 @@ def _detail(draw, lines, y, body, strong, small):
 
 
 def _render(page):
-    lines = page.body.splitlines()
-    if len(page.body) > MAX_BODY_CHARS or len(lines) > MAX_ROWS:
+    lines = page.body.split("\n")
+    capacity = IMAGE_HEADER_FOOTER_SPACE + sum(height for _, height in image_rows(lines, page.is_list))
+    if capacity > MAX_HEIGHT:
         raise ValueError("Help page exceeds image content limits")
-    title, body, strong, small = _font(42, True), _font(28), _font(28, True), _font(24)
-    image = Image.new("RGB", (WIDTH, MAX_HEIGHT), "#fbfaff")
+    title, body, strong, small = _font(48, True), _font(32), _font(31, True), _font(27)
+    image = Image.new("RGB", (WIDTH, capacity), "#fbfaff")
     draw = ImageDraw.Draw(image)
-    y = _hero(image, draw, page.heading, title, small)
+    y = _hero(image, draw, page.heading, title)
     if page.is_list:
         y = _tiles(draw, lines, y, body, small)
     else:
         y = _detail(draw, lines, y, body, strong, small)
     y += 13
-    hint = _wrap(page.hint, small, INNER_WIDTH - 176)
-    footer_height = max(66, 30 + len(hint) * 32)
+    hint = _wrap(page.hint, small, INNER_WIDTH - (176 if page.pages > 1 else 36)) if page.hint else []
+    footer_height = max(72, 32 + len(hint) * 35) if hint or page.pages > 1 else 0
     height = y + footer_height + 40
-    if height > MAX_HEIGHT:
+    if height > capacity:
         raise ValueError("Help page exceeds image canvas limits")
-    draw.rounded_rectangle((LEFT, y, RIGHT, y + footer_height), 18, fill="#eeebfc")
-    _draw_lines(draw, hint, LEFT + 19, y + 18, small, MUTED, 32)
-    pill = (RIGHT - 143, y + 14, RIGHT - 14, y + 52)
-    draw.rounded_rectangle(pill, 16, fill="#fffaff")
-    draw.text((RIGHT - 79, y + 33), f"{page.page} / {page.pages}", font=small, fill=VIOLET, anchor="mm")
+    if footer_height:
+        draw.rounded_rectangle((LEFT, y, RIGHT, y + footer_height), 18, fill="#eeebfc")
+        _draw_lines(draw, hint, LEFT + 19, y + 18, small, MUTED, 35)
+    if page.pages > 1:
+        pill = (RIGHT - 159, y + 16, RIGHT - 16, y + 58)
+        draw.rounded_rectangle(pill, 18, fill="#fffaff")
+        draw.text((RIGHT - 87, y + 37), f"{page.page} / {page.pages}", font=small, fill=VIOLET, anchor="mm")
     draw.rounded_rectangle((20, 15, WIDTH - 21, height - 15), 32, outline=EDGE, width=2)
     with BytesIO() as out:
         image.crop((0, 0, WIDTH, height)).save(out, format="PNG")

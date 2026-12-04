@@ -32,6 +32,10 @@ HELP_SECTIONS = (
     ("模型工具", ("tool",)),
     ("补充能力", ("manual",)),
 )
+IMAGE_WIDTH = 1320
+IMAGE_MAX_HEIGHT = 4800
+IMAGE_HEADER_FOOTER_SPACE = 600
+IMAGE_SECTION_NAMES = frozenset(heading for heading, _ in HELP_SECTIONS) | {"群聊用法", "使用示例"}
 _STOCK_PLUGIN = re.compile(r"^(?:这是(?:一个)?\s*)?已(?:登记|注册)的\s*AstrBot\s*插件(?:[,.，。:：;；\s]+|$)", re.I)
 _STOCK_KIND = r"(?:已注册的\s*)?(?:AstrBot\s*插件|聊天命令(?:组)?|命令(?:组)?|指令|(?:LLM|模型)\s*工具|功能)"
 _COMMAND_LEAD = re.compile(r"^(?:这是(?:一个)?\s*)?(?:已注册的\s*)?聊天命令(?:组)?(?:[,.，。:：;；·—\s]+|(?=名称))")
@@ -259,18 +263,63 @@ def pack_pages(lines, limit=1250, max_lines=None):
     return ["\n".join(page) for page in pages]
 
 
+def _estimated_wrap_count(text, columns):
+    return (max(1, len(text)) + columns - 1) // columns
+
+
+def _detail_line_height(line):
+    if not line:
+        return 13
+    if line in IMAGE_SECTION_NAMES:
+        return 42
+    if line.startswith("• "):
+        name, _, detail = line[2:].partition(" — ")
+        notes = _estimated_wrap_count(detail, 39) if detail else 0
+        return 39 + _estimated_wrap_count(name, 33) * 36 + notes * 31
+    return 4 + _estimated_wrap_count(line, 35) * 37
+
+
+def image_rows(lines, is_list):
+    """Budget body height without measuring fonts on the chat event loop."""
+    if is_list:
+        for index in range(0, len(lines), 2):
+            pair = lines[index:index + 2]
+            wraps = max(_estimated_wrap_count(line.partition(". ")[2], 15) for line in pair)
+            yield pair, max(76, 24 + 40 * wraps) + 14
+    else:
+        for line in lines:
+            # Keep an embedded section heading and its first entry together.
+            yield [line], sum(_detail_line_height(row) for row in line.split("\n"))
+
+
+def _pack_image_pages(lines, is_list):
+    budget = IMAGE_MAX_HEIGHT - IMAGE_HEADER_FOOTER_SPACE
+    pages, current, used = [], [], 0
+    for chunk, cost in image_rows(lines, is_list):
+        if current and used + cost > budget:
+            pages.append("\n".join(current))
+            current, used = [], 0
+        current.extend(chunk)
+        used += cost
+    if current or not pages:
+        pages.append("\n".join(current))
+    return pages
+
+
 def page_content(heading, lines, page, hint, *, image_mode=False, list_page=False):
-    # The image layout has explicit per-page row/character budgets. Legacy text
-    # output keeps its original 1250-character-only pagination.
+    # Image pages use a height estimate; legacy text pagination stays unchanged.
     if image_mode:
-        parts = pack_pages(lines, limit=760, max_lines=24 if list_page else 14)
+        parts = _pack_image_pages(lines, list_page)
     else:
         parts = pack_pages(lines)
     if page > len(parts):
         return f"没有第 {page} 页。共 {len(parts)} 页。"
     counter = f"（{page}/{len(parts)}）" if len(parts) > 1 else ""
     body = parts[page - 1]
-    return HelpPage(heading, body, hint, page, len(parts), f"{heading}{counter}\n\n{body}\n\n{hint}", list_page)
+    text = f"{heading}{counter}\n\n{body}\n\n{hint}"
+    if image_mode and len(parts) == 1:
+        hint = "\n".join(line for line in hint.splitlines() if not line.startswith("翻页："))
+    return HelpPage(heading, body, hint, page, len(parts), text, list_page)
 
 
 def page_text(heading, lines, page, hint):
