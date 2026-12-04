@@ -1,7 +1,7 @@
-import {createModelPicker} from "./model-picker.js?v=1.9.6";
+import {createModelPicker} from "./model-picker.js?v=1.10.0";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.9.6";
+const EDITOR_VERSION = "v1.10.0";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -12,6 +12,7 @@ const provider = createModelPicker(() => {
 });
 const modelTimeout = get("help-model-timeout");
 const title = get("help-title");
+const imageOutput = get("help-image-output");
 const listTrigger = get("help-list-trigger");
 const pageTrigger = get("help-page-trigger");
 const previewSelect = get("help-preview-selection");
@@ -24,7 +25,7 @@ const generate = get("help-generate");
 const generateLocal = get("help-generate-local");
 const generatePlugin = get("help-generate-plugin");
 const publish = get("help-publish");
-const fields = [modelTimeout, title, listTrigger, pageTrigger];
+const fields = [modelTimeout, title, imageOutput, listTrigger, pageTrigger];
 const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
 const helpSections = [
   ["聊天命令", ["command", "command_group"]],
@@ -259,6 +260,7 @@ function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {
   if (!keepEdits) {
     modelTimeout.value = String(saved.model_timeout_seconds ?? 50);
     title.value = saved.title;
+    imageOutput.checked = saved.image_output === true;
     listTrigger.value = saved.list_triggers.join("\n");
     pageTrigger.value = saved.help_triggers.join("\n");
     dirty = false;
@@ -439,7 +441,7 @@ form.addEventListener("submit", async event => {
       revision: data.revision,
       draft: {
         title: title.value, provider_id: provider.value, model_timeout_seconds: Number(modelTimeout.value),
-        list_triggers: triggerWords(listTrigger),
+        list_triggers: triggerWords(listTrigger), image_output: imageOutput.checked,
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,
         labels: Object.fromEntries(Object.entries(names).map(([source, name]) => [source, name.trim()])),
       },

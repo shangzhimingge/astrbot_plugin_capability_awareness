@@ -142,6 +142,11 @@ class Event:
     def plain_result(self, text):
         return FakeMessageResult(text)
 
+    def chain_result(self, chain):
+        result = FakeMessageResult("")
+        result.chain = chain
+        return result
+
     def set_result(self, result):
         self.result = result
 
@@ -153,6 +158,14 @@ class Event:
 
     send = forbidden
     request_llm = forbidden
+
+
+class FakeImage:
+    @classmethod
+    def fromBytes(cls, value):
+        item = cls()
+        item.data = value
+        return item
 
 
 class FakeMessageResult:
@@ -312,6 +325,7 @@ def setup_plugin():
         "astrbot": {},
         "astrbot.api": {"AstrBotConfig": dict, "logger": SimpleNamespace(debug=lambda *args: None, warning=lambda *args: None)},
         "astrbot.api.event": {"AstrMessageEvent": Event, "filter": decorators},
+        "astrbot.api.message_components": {"Image": FakeImage},
         "astrbot.api.star": {"Context": FakeContext, "Star": FakeStar, "register": lambda *args: lambda cls: cls},
         "astrbot.api.web": {
             "request": FakeDashboardRequest(),

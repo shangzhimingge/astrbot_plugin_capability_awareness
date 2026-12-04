@@ -373,8 +373,11 @@ class HelpDashboard:
             else ("list_trigger", "help_trigger")
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
-        if not required <= draft.keys() <= required | {"labels", "usage_notes", "model_timeout_seconds"}:
+        if not required <= draft.keys() <= required | {"labels", "usage_notes", "model_timeout_seconds", "image_output"}:
             raise DashboardError("帮助草稿格式无效。")
+
+        if "image_output" in draft and type(draft["image_output"]) is not bool:
+            raise DashboardError("图片输出选项必须为布尔值。")
 
         title = reviewed_text(draft["title"], 60)
         if not title:
@@ -437,11 +440,12 @@ class HelpDashboard:
         if self.plugin._closed or not callable(getattr(config, "save_config", None)):
             raise DashboardError("插件配置暂不可写，请重载后再试。", 503)
         previous = config.get(HELP_KEY)
+        image_output = draft.get("image_output", data["draft"]["image_output"])
         try:
             config.save_config({HELP_KEY: {
                 "published": True, "title": title, "provider_id": provider_id, "model_timeout_seconds": timeout,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
-                "descriptions": notes, "labels": names, "usage_notes": usage,
+                "descriptions": notes, "labels": names, "usage_notes": usage, "image_output": image_output,
             }})
         except Exception as exc:
             if previous is None:

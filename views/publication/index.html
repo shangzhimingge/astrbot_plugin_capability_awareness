@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.9.6">
+  <link rel="stylesheet" href="./style.css?v=1.10.0">
   <script type="module" src="./app.js"></script>
-  <script type="module" src="./help.js?v=1.9.6"></script>
+  <script type="module" src="./help.js?v=1.10.0"></script>
 </head>
 <body>
   <main class="layout">
@@ -122,6 +122,7 @@
               <input id="help-model-timeout" type="number" min="5" max="300" step="1" value="50" required>
             </label>
             <label>列表标题 <input id="help-title" type="text" maxlength="60" required></label>
+            <label class="image-output-option"><input id="help-image-output" type="checkbox"> 图片输出 <small>启用后，聊天中的功能列表与插件帮助以图片卡片发送</small></label>
             <label>列表触发词
               <textarea id="help-list-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
             </label>

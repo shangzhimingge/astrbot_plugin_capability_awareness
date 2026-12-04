@@ -563,6 +563,70 @@ class Plugin:
                 self.assertTrue(event.is_stopped())
 
     @run_without_io
+    async def test_image_output_persists_strict_bool_and_legacy_omission_preserves_value(self):
+        snap = await self.snapshot()
+        self.assertFalse(snap["draft"]["image_output"])
+        code, saved = await self.publish(snap, image_output=True)
+        self.assertEqual(code, 200)
+        self.assertIs(saved["draft"]["image_output"], True)
+        self.assertIs(self.config["help_pages"]["image_output"], True)
+
+        snap = await self.snapshot()
+        self.main.request.payload = {"revision": snap["revision"], "draft": {
+            "title": "功能", "provider_id": "", "descriptions": {},
+            "list_triggers": ["菜单"], "help_triggers": ["帮助"],
+        }}
+        code, legacy_saved = await self.plugin.publish_help()
+        self.assertEqual(code, 200)
+        self.assertIs(legacy_saved["draft"]["image_output"], True)
+
+        snap = await self.snapshot()
+        self.assertEqual((await self.publish(snap, image_output=1))[0], 400)
+
+    @run_without_io
+    async def test_image_reply_uses_chain_result_and_reauthorizes_after_render(self):
+        snap = await self.snapshot()
+        self.assertEqual((await self.publish(snap, image_output=True))[0], 200)
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        with patch.object(self.main.asyncio, "to_thread", AsyncMock(return_value=b"png")):
+            replies = self.plugin.send_public_help(event)
+            result = await anext(replies)
+            self.assertEqual(result.chain[0].data, b"png")
+            event.set_result(result)
+            self.assertFalse(event.is_stopped())
+            event.set_result(None)
+            with self.assertRaises(StopAsyncIteration):
+                await anext(replies)
+            self.assertTrue(event.is_stopped())
+
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        groups = await self.plugin.catalog.help_groups(event)
+        with patch.object(self.main.asyncio, "to_thread", AsyncMock(side_effect=RuntimeError("render failed"))):
+            with patch.object(self.plugin.catalog, "help_groups", AsyncMock(side_effect=[groups, None])):
+                replies = self.plugin.send_public_help(event)
+                with self.assertRaises(StopAsyncIteration):
+                    await anext(replies)
+
+    @run_without_io
+    async def test_help_image_render_error_yields_same_page_as_text(self):
+        snap = await self.snapshot()
+        self.assertEqual((await self.publish(snap, image_output=True))[0], 200)
+        event = Event(group=True)
+        event.message_str = "虚断帮助 大学课表"
+        draft = self.plugin._help
+        match = help_pages.trigger_match(event.message_str, draft)
+        groups = await self.plugin.catalog.help_groups(event)
+        page = help_pages.help_page(groups, draft, match, image_mode=True, group_chat=True)
+        with patch.object(self.main.asyncio, "to_thread", AsyncMock(side_effect=OSError("font not found"))):
+            replies = [result async for result in self.plugin.send_public_help(event)]
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(replies[0].text, page.text)
+        self.assertFalse(replies[0].markdown)
+        self.assertTrue(event.is_stopped())
+
+    @run_without_io
     async def test_write_and_generation_validate_draft_and_revision(self):
         snap = await self.snapshot()
         for triggers in ([], ["/帮助"], ["字" * 49], ["帮助"] * 21, [None]):

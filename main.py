@@ -1,7 +1,10 @@
 """AstrBot plugin entry point."""
 
+import asyncio
+
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.message_components import Image
 from astrbot.api.star import Context, Star, register
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.provider.entities import ProviderRequest
@@ -11,7 +14,8 @@ from .core.astrbot_adapter import AstrBotAdapter, observe_request
 from .core.config import PLUGIN_NAME, VERSION, Settings
 from .core.dashboard import DashboardError, dashboard_snapshot, update_dashboard_config
 from .core.help_dashboard import HelpDashboard
-from .core.help_pages import help_reply, read_help, trigger_match
+from .core.help_image import render_help_png
+from .core.help_pages import HelpPage, help_page, read_help, trigger_match
 from .core.service import Catalog
 from .tools.capability_details import capability_details
 from .tools.list_capabilities import list_capabilities
@@ -113,11 +117,43 @@ class CapabilityAwareness(Star):
         groups = await catalog.help_groups(event)
         if groups is None or draft is not self._help or self._closed:
             return
-        text = help_reply(
+        page = help_page(
             groups, draft, match, catalog.settings.max_description_chars, group_chat=bool(event.get_group_id()),
+            image_mode=draft.get("image_output") is True,
         )
+        text = page.text if isinstance(page, HelpPage) else page
+        image = None
+        if draft.get("image_output") is True and isinstance(page, HelpPage):
+            try:
+                image_bytes = await asyncio.to_thread(render_help_png, page)
+            except Exception:
+                image_bytes = None
+            # Re-check lifecycle and permission even when rendering failed: the
+            # authorization or published scope may have changed during await.
+            if self._closed or self.catalog is not catalog or self._help is not draft:
+                return
+            current_groups = await catalog.help_groups(event)
+            if self._closed or self.catalog is not catalog or self._help is not draft:
+                return
+            if current_groups is None:
+                return
+            fresh_page = help_page(
+                current_groups, draft, match, catalog.settings.max_description_chars,
+                group_chat=bool(event.get_group_id()), image_mode=True,
+            )
+            if isinstance(fresh_page, HelpPage):
+                text = fresh_page.text
+                # Exact equality covers the page count/content/hint and prevents
+                # sending a stale image if public visibility changed in flight.
+                if image_bytes is not None and fresh_page == page:
+                    image = Image.fromBytes(image_bytes)
+            else:
+                text = fresh_page
         # AstrBot decorates and sends this result while the generator is paused.
-        yield event.plain_result(text).use_markdown(False)
+        if image is not None:
+            yield event.chain_result([image])
+        else:
+            yield event.plain_result(text).use_markdown(False)
         event.stop_event()
 
     async def terminate(self):

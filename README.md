@@ -3,7 +3,7 @@
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
-    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.9.6-blue.svg" alt="Version v1.9.6" /></a>
+    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.10.0-blue.svg" alt="Version v1.10.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%3E%3D4.29.0-orange.svg" alt="AstrBot 4.29.0+" /></a>
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+" /></a>
@@ -34,7 +34,7 @@
 
 ## 快速安装
 
-适配 **AstrBot 4.29.x / 4.30.x**，最低 **4.29.0**，使用 **Python 3.12+** 和标准库。要让模型在普通聊天中主动查询能力，所选聊天模型需支持 Function Calling。
+适配 **AstrBot 4.29.x / 4.30.x**，最低 **4.29.0**，使用 **Python 3.12+**。图片帮助使用 AstrBot 已安装的 Pillow。要让模型在普通聊天中主动查询能力，所选聊天模型需支持 Function Calling。
 
 1. 在 AstrBot WebUI 打开「插件 → 安装插件」，选择 URL 安装。
 2. 粘贴仓库地址，安装并启用「Bot 能力认知」。
@@ -78,6 +78,7 @@
 | 每批模型超时 | 默认 50 秒，可设为 5–300 的整数。修改值可直接生成，保存并发布会记住设置。 |
 | 模型超时回退 | 当前批次转用本地资料，下一批缩小规模。小批次再次超时或模型调用失败后，余下条目用本地资料整理，已有草稿说明会保留。 |
 | 候选触发词 | 核对后点「加入用法」，可编辑文字和群聊或私聊展示范围。默认前缀只是示例，实际以来源插件的配置为准。 |
+| 图片输出 | 默认关闭。启用后点击「保存并发布」，聊天中的功能总表与插件帮助将以图片卡片发送。 |
 
 部分插件使用自定义消息过滤器接收指令。生成帮助时，能够静态确认的入口及其 README 指令会显示在「候选触发词」中。逐条点「加入用法」后可在聊天预览中核对，再保存并发布。
 
@@ -99,7 +100,9 @@
 
 如果两组都设置为「帮助」，则 `帮助` 显示总表，`帮助 2` 查看第 2 个功能，`帮助 第2页` 翻到总表第 2 页，`帮助 2 3` 查看第 2 个功能的帮助第 3 页。
 
-功能列表和帮助走 AstrBot 的正常回复链。若要使用文转图片，输出插件需能处理普通插件回复，且当前页文字长度达到转换阈值。
+功能列表和帮助走 AstrBot 的正常回复链。图片模式在本地用系统中文字体渲染卡片，沿用当前会话的可见内容和翻页指令。缺少可用字体或渲染失败时会发送对应的文字页。AstrBot 官方 Docker 镜像包含 Noto CJK 字体。
+
+文字模式可继续交给文转图片插件处理。转换取决于输出插件是否处理普通插件回复，以及当前页是否达到它的转换阈值。
 
 ## LLM 查询工具
 
@@ -210,7 +213,7 @@ platforms: []
 
 ## 测试
 
-在仓库根目录执行以下命令。测试依赖 Python 标准库，模拟 AstrBot 4.29/4.30 的插件注册表、事件、命令过滤器、工具集、会话禁用与资源权限接口。
+在仓库根目录执行以下命令。测试模拟 AstrBot 4.29/4.30 的插件注册表、事件、命令过滤器、工具集、会话禁用与资源权限接口。生成图片的测试使用 Pillow 与系统中文字体。
 
 ```shell
 python -m unittest discover -v

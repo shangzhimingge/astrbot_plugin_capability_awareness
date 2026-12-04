@@ -53,6 +53,18 @@ class HelpMatch(NamedTuple):
     trigger: str
 
 
+class HelpPage(NamedTuple):
+    """One already-authorized, paginated help response."""
+
+    heading: str
+    body: str
+    hint: str
+    page: int
+    pages: int
+    text: str
+    is_list: bool = False
+
+
 def usage_notes(value):
     if not isinstance(value, dict) or len(value) > 512:
         return None
@@ -96,6 +108,7 @@ def read_help(config):
     model_timeout = raw.get("model_timeout_seconds")
     return {
         "published": raw.get("published") is True,
+        "image_output": raw.get("image_output") is True,
         "title": reviewed_text(raw.get("title"), 60) or DEFAULT_TITLE,
         "provider_id": raw.get("provider_id") if type(raw.get("provider_id")) is str else "",
         "model_timeout_seconds": model_timeout if valid_model_timeout(model_timeout) else MODEL_TIMEOUT_DEFAULT,
@@ -233,12 +246,12 @@ def page_number(value):
     return None
 
 
-def pack_pages(lines, limit=1250):
+def pack_pages(lines, limit=1250, max_lines=None):
     pages = [[]]
     size = 0
     for line in lines:
         line = line[:limit]
-        if size + len(line) + 1 > limit and pages[-1]:
+        if (size + len(line) + 1 > limit or (max_lines is not None and len(pages[-1]) >= max_lines)) and pages[-1]:
             pages.append([])
             size = 0
         pages[-1].append(line)
@@ -246,15 +259,27 @@ def pack_pages(lines, limit=1250):
     return ["\n".join(page) for page in pages]
 
 
-def page_text(heading, lines, page, hint):
-    parts = pack_pages(lines)
+def page_content(heading, lines, page, hint, *, image_mode=False, list_page=False):
+    # The image layout has explicit per-page row/character budgets. Legacy text
+    # output keeps its original 1250-character-only pagination.
+    if image_mode:
+        parts = pack_pages(lines, limit=760, max_lines=24 if list_page else 14)
+    else:
+        parts = pack_pages(lines)
     if page > len(parts):
         return f"没有第 {page} 页。共 {len(parts)} 页。"
     counter = f"（{page}/{len(parts)}）" if len(parts) > 1 else ""
-    return f"{heading}{counter}\n\n{parts[page - 1]}\n\n{hint}"
+    body = parts[page - 1]
+    return HelpPage(heading, body, hint, page, len(parts), f"{heading}{counter}\n\n{body}\n\n{hint}", list_page)
 
 
-def help_reply(groups, draft, match, description_limit=None, *, group_chat=False):
+def page_text(heading, lines, page, hint):
+    """Compatibility text API; keep its historical output byte-for-byte."""
+    result = page_content(heading, lines, page, hint)
+    return result.text if isinstance(result, HelpPage) else result
+
+
+def help_page(groups, draft, match, description_limit=None, *, group_chat=False, image_mode=False):
     kind, arg, trigger = match
     list_triggers, help_triggers = draft["list_triggers"], draft["help_triggers"]
     list_trigger = next((item for item in list_triggers if item.casefold() == trigger.casefold()), list_triggers[0])
@@ -282,7 +307,7 @@ def help_reply(groups, draft, match, description_limit=None, *, group_chat=False
         shared = any(item.casefold() == list_trigger.casefold() for item in help_triggers)
         page_hint = "第<页码>页" if shared else "<页码>"
         hint = f"查看帮助：{help_trigger} <编号或功能名>\n翻页：{list_trigger} {page_hint}"
-        return page_text(draft["title"], lines, page_number(arg) or 1, hint)
+        return page_content(draft["title"], lines, page_number(arg) or 1, hint, image_mode=image_mode, list_page=True)
 
     if not arg:
         return f"用法：{help_trigger} <编号或功能名> [页码]\n查看编号：{list_trigger}"
@@ -326,4 +351,9 @@ def help_reply(groups, draft, match, description_limit=None, *, group_chat=False
     if any(entry.invocation == "chat_command" for entry in entries):
         lines.extend(["", "发送命令时按当前会话规则添加唤醒前缀。"])
     hint = f"翻页：{help_trigger} {index} <页码>"
-    return page_text(f"{label} · 指令帮助", lines, page, hint)
+    return page_content(f"{label} · 指令帮助", lines, page, hint, image_mode=image_mode)
+
+
+def help_reply(groups, draft, match, description_limit=None, *, group_chat=False):
+    result = help_page(groups, draft, match, description_limit, group_chat=group_chat)
+    return result.text if isinstance(result, HelpPage) else result
