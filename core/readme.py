@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from .sanitizer import command_path, reviewed_text
+from .sanitizer import command_path, is_management, reviewed_text
 
 _LIMIT = 48 * 1024
 _READMES = (
@@ -22,6 +22,7 @@ _COMMAND_COLUMNS = {"命令", "指令", "聊天命令", "用法", "触发词", "
 _DESCRIPTION_COLUMNS = ("说明", "描述", "用途", "作用", "description", "功能")
 _USAGE_SEPARATOR = re.compile(r"\s*[：:]\s*|\s+[-—–]\s+")
 _USAGE_ARGUMENT = re.compile(r"(?:\s*(?:\[[^\[\]]+\]|<[^<>]+>|（[^（）]+）|\([^()]+\)))+$")
+_CODE_SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _HEADING = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$")
 _SETEXT = re.compile(r"^\s*(?:={3,}|-{3,})\s*$")
 _LINK = re.compile(r"(?<!!)\[([^]\n]+)\]\([^()\n]+\)")
@@ -29,6 +30,12 @@ _IMAGE = re.compile(r"!\[[^]\n]*\]\([^()\n]+\)")
 _HTML_TAG = re.compile(r"<[^>\n]+>")
 _INTRO_HEADING = re.compile(r"(?:插件)?(?:简介|介绍|概述|功能|主要功能)|about|overview|features|introduction", re.I)
 _STOP_HEADING = re.compile(r"安装|配置|使用|(?:聊天|常用)?命令|指令|示例|部署|致谢|更新|许可|installation|usage|commands?|config|license|example", re.I)
+_RESTRICTED_COMMAND = re.compile(
+    r"管理员|群管理|管理指令|仅限|权限|管理|"
+    r"\b(?:admin(?:istrator)?s?|moderators?|owners?|superusers?|staff|permissions?)\b",
+    re.I,
+)
+_RESTRICTED_COMMANDS = {"查", "查统计", "用户", "诊断", "启用", "禁用"}
 
 
 def clean_line(value):
@@ -144,6 +151,72 @@ def documented_commands(text, commands):
     return descriptions
 
 
+def documented_root_commands(text, root):
+    """Extract reviewable child-command examples from a documented command table."""
+    root = command_path(root.removeprefix("/")) if type(root) is str else ""
+    if not root:
+        return []
+
+    results = {}
+    command_column = None
+    note_column = None
+    restricted_level = None
+    for line in document_lines(text, 800):
+        if not line:
+            continue
+        heading = _HEADING.match(line)
+        if heading:
+            level = len(heading[1])
+            if restricted_level is not None and level > restricted_level:
+                command_column = note_column = None
+                continue
+            restricted_level = level if _RESTRICTED_SECTION.match(heading[2]) else None
+            command_column = note_column = None
+            if restricted_level is not None:
+                continue
+        elif restricted_level is not None:
+            continue
+        if "|" not in line:
+            if command_column is not None:
+                command_column = note_column = None
+            continue
+
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        headings = [cell.strip("* ").casefold() for cell in cells]
+        found_column = next((i for i, value in enumerate(headings) if value in _COMMAND_COLUMNS), None)
+        found_note = next((headings.index(value) for value in _DESCRIPTION_COLUMNS if value in headings), None)
+        if found_column is not None and found_note is not None:
+            command_column, note_column = found_column, found_note
+            continue
+        if command_column is None or max(command_column, note_column) >= len(cells):
+            continue
+
+        row = " ".join(cells)
+        if _RESTRICTED_COMMAND.search(row) or is_management(row):
+            continue
+        note = clean_line(cells[note_column])
+        command_cell = cells[command_column]
+        code_spans = list(_CODE_SPAN.finditer(command_cell))
+        if command_cell.count(chr(96)) != 2 * len(code_spans):
+            continue
+        for span in code_spans:
+            raw_path = _USAGE_ARGUMENT.sub("", span.group(1).strip().removeprefix("/"))
+            path = command_path(" ".join(raw_path.split()))
+            if not path or is_management(path) or path == root or not path.startswith(root + " "):
+                continue
+            words = path.split()
+            if any(word in _RESTRICTED_COMMANDS for word in words[1:]):
+                continue
+            results.setdefault(path, {
+                "text": "/" + path, "match": "文档候选", "scope": "group",
+                "condition": "需核对当前会话唤醒词、插件设置和指令可用范围",
+                **({"description": note} if note else {}),
+            })
+            if len(results) >= 20:
+                return list(results.values())
+    return list(results.values())
+
+
 @lru_cache(maxsize=256)
 def _read(path, updated_ns, size):
     with path.open("rb") as stream:
@@ -200,3 +273,17 @@ def plugin_help_evidence(base, directory, commands, include_overview):
             if descriptions.keys() >= commands:
                 break
     return overview, descriptions
+
+
+def plugin_root_command_candidates(base, directory, roots):
+    if not roots:
+        return []
+    for text in _plugin_documents(base, directory, _READMES):
+        candidates = []
+        for root in dict.fromkeys(roots):
+            candidates.extend(documented_root_commands(text, root))
+            if len(candidates) >= 20:
+                return candidates[:20]
+        if candidates:
+            return candidates
+    return []

@@ -9,6 +9,7 @@ from astrbot.core import sp
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
+from astrbot.core.star.filter.custom_filter import CustomFilter
 from astrbot.core.star.filter.event_message_type import EventMessageType, EventMessageTypeFilter
 from astrbot.core.star.filter.permission import PermissionType, PermissionTypeFilter
 from astrbot.core.star.filter.platform_adapter_type import PlatformAdapterTypeFilter
@@ -22,7 +23,7 @@ except ImportError:  # AstrBot 4.29 stores the settings in legacy preferences.
 
 from .commands import command_nodes
 from .permissions import Access
-from .readme import plugin_help_evidence, plugin_readme
+from .readme import plugin_help_evidence, plugin_readme, plugin_root_command_candidates
 from .source_help import plugin_source_evidence
 
 _REQUEST_KEY = "_capability_awareness_request"
@@ -81,6 +82,7 @@ class AstrBotAdapter:
         access = await self.preview_access()
         commands = defaultdict(dict)
         listeners = defaultdict(dict)
+        custom_handlers = defaultdict(dict)
         for handler, name, _, state, permission, _ in command_nodes(self, access):
             handler_name = getattr(handler, "handler_name", None)
             if type(handler_name) is str and state == "available" and permission == "member":
@@ -90,26 +92,43 @@ class AstrBotAdapter:
                 if not self.is_message_handler(handler) or handler.enabled is not True:
                     continue
                 filters = handler.event_filters
-                if len(filters) != 1 or type(filters[0]) is not EventMessageTypeFilter:
+                if len(filters) != 1:
                     continue
-                message_type = filters[0].event_message_type
-                if type(handler.handler_name) is str and message_type in (
-                    EventMessageType.GROUP_MESSAGE, EventMessageType.ALL,
-                ):
-                    listeners[handler.handler_module_path][handler.handler_name] = (
-                        "group" if message_type == EventMessageType.GROUP_MESSAGE else "all"
-                    )
+                current_filter = filters[0]
+                if type(current_filter) is EventMessageTypeFilter:
+                    message_type = current_filter.event_message_type
+                    if type(handler.handler_name) is str and message_type in (
+                        EventMessageType.GROUP_MESSAGE, EventMessageType.ALL,
+                    ):
+                        listeners[handler.handler_module_path][handler.handler_name] = (
+                            "group" if message_type == EventMessageType.GROUP_MESSAGE else "all"
+                        )
+                elif isinstance(current_filter, CustomFilter):
+                    filter_class = type(current_filter)
+                    if (
+                        type(handler.handler_name) is str
+                        and filter_class.__module__ == handler.handler_module_path
+                        and type(getattr(handler, "handler_module_path", None)) is str
+                    ):
+                        custom_handlers[handler.handler_module_path][handler.handler_name] = filter_class.__name__
             except Exception:
                 self.debug("source help handler")
-        return commands, listeners
+        return commands, listeners, custom_handlers
 
-    async def help_source(self, metadata, command_handlers, listeners):
+    async def help_source(self, metadata, command_handlers, listeners, custom_handlers=None):
         base, directory = self._documentation_root(metadata)
-        if not directory or not (command_handlers or listeners):
+        custom_handlers = custom_handlers or {}
+        if not directory or not (command_handlers or listeners or custom_handlers):
             return {}, []
         return await asyncio.to_thread(
-            plugin_source_evidence, base, directory, metadata.module_path, set(command_handlers), listeners,
+            plugin_source_evidence, base, directory, metadata.module_path, set(command_handlers), listeners, custom_handlers,
         )
+
+    async def help_command_candidates(self, metadata, roots):
+        base, directory = self._documentation_root(metadata)
+        if not directory or not roots:
+            return []
+        return await asyncio.to_thread(plugin_root_command_candidates, base, directory, roots)
 
     @staticmethod
     def is_message_handler(handler):

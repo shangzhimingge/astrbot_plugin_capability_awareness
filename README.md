@@ -3,7 +3,7 @@
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
-    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.9.5-blue.svg" alt="Version v1.9.5" /></a>
+    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.9.6-blue.svg" alt="Version v1.9.6" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%3E%3D4.29.0-orange.svg" alt="AstrBot 4.29.0+" /></a>
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+" /></a>
@@ -77,6 +77,8 @@
 | 每批模型超时 | 默认 50 秒，可设为 5–300 的整数。修改值可直接生成，保存并发布会记住设置。 |
 | 模型超时回退 | 当前批次转用本地资料，下一批缩小规模。小批次再次超时或模型调用失败后，余下条目用本地资料整理，已有草稿说明会保留。 |
 | 候选触发词 | 核对后点「加入用法」，可编辑文字和群聊或私聊展示范围。默认前缀只是示例，实际以来源插件的配置为准。 |
+
+部分插件使用自定义消息过滤器接收指令。生成帮助时，能够静态确认的入口及其 README 指令会显示在「候选触发词」中。逐条点「加入用法」后可在聊天预览中核对，再保存并发布。
 
 模型会参考已公开的注册信息、审阅说明和本地文档，包括 README、USAGE、HELP 和 COMMANDS。源码分析只在本地读取相关 Python 模块的简短文档字符串和固定消息类型线索。群消息监听器中的字面触发词、部分配置前缀和固定命令映射会作为待核对的候选。源码不会被执行，模型也不会收到整份代码。
 
@@ -202,7 +204,7 @@ platforms: []
 ## 已知限制
 
 - 未登记的后台功能需要人工添加。插件启用也只能表明 AstrBot 已登记该能力，第三方服务的登录状态、额度、连通性和动态权限由来源插件在实际使用时验证。
-- 外部 MCP 工具、自定义命令过滤器和缺少可信来源信息的工具会保守降级。会重写工具对象且抹去来源的执行器模式，可能显示为无法核实。
+- 外部 MCP 工具及缺少可信来源信息的工具会保守降级。会重写工具对象且抹去来源的执行器模式，可能显示为无法核实。自定义过滤器的识别仅覆盖可静态验证的字面匹配。
 - 自动发现显示命令的规范路径。重名、别名路由与第三方权限判断仍以 AstrBot 的实际调度结果为准。
 
 ## 测试

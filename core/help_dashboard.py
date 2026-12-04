@@ -292,10 +292,10 @@ class HelpDashboard:
         by_name, _ = self.plugin.catalog.discovery.plugins()
         adapter = self.plugin._adapter
         try:
-            command_index, listener_index = await adapter.help_source_index()
+            command_index, listener_index, custom_index = await adapter.help_source_index()
         except Exception:
             self.plugin._debug("help source registry")
-            command_index, listener_index = {}, {}
+            command_index, listener_index, custom_index = {}, {}, {}
         candidates = {}
         for source in dict.fromkeys(item["source"] for item in batch):
             plugin = by_name.get(source)
@@ -311,8 +311,11 @@ class HelpDashboard:
                 name: handler for name, handler in command_index.get(module, {}).items() if name in commands
             }
             listeners = listener_index.get(module, {}) if include_overview else {}
+            custom_handlers = custom_index.get(module, {}) if include_overview else {}
             try:
-                evidence, triggers = await adapter.help_source(plugin.metadata, set(handlers.values()), listeners)
+                evidence, triggers = await adapter.help_source(
+                    plugin.metadata, set(handlers.values()), listeners, custom_handlers,
+                )
             except Exception:
                 self.plugin._debug("help source")
                 evidence, triggers = {}, []
@@ -329,8 +332,22 @@ class HelpDashboard:
                 if note := help_note(notes.get(name), name):
                     if usage_notes({source: {"scope": item["scope"], "text": item["text"] + " — " + note}}):
                         item["description"] = note
+            roots = [item["text"] for item in triggers if item.get("match") == "自定义过滤器"]
+            if roots:
+                try:
+                    for item in await adapter.help_command_candidates(plugin.metadata, roots):
+                        name = item["text"].removeprefix("/")
+                        if name in trigger_names:
+                            continue
+                        note = help_note(item.pop("description", ""), name)
+                        if note and usage_notes({source: {"scope": item["scope"], "text": item["text"] + " — " + note}}):
+                            item["description"] = note
+                        triggers.append(item)
+                        trigger_names.add(name)
+                except Exception:
+                    self.plugin._debug("help command candidates")
             if triggers:
-                candidates[source] = triggers
+                candidates[source] = triggers[:20]
             for item in rows:
                 if item["kind"] == "plugin" and overview:
                     item["documentation"] = overview

@@ -176,6 +176,138 @@ def _prefix_candidates(function, initializer, event_name):
     return results
 
 
+def _helper_parts(node, event_name, helpers):
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or len(node.args) != 1 or node.keywords:
+        return False
+    name = node.func.id
+    helper = helpers.get(name)
+    if helper is None or not isinstance(node.args[0], ast.Name):
+        return False
+    function, parameter = helper
+    if node.args[0].id != event_name or function.decorator_list:
+        return False
+    return _split_message(_returned_expression(function), parameter)
+
+
+def _returned_expression(function):
+    body = function.body[1:] if ast.get_docstring(function) is not None else function.body
+    if len(body) == 1 and isinstance(body[0], ast.Return):
+        return body[0].value
+    return None
+
+
+def _split_message(node, event_name):
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    if node.func.attr != "split" or node.args or len(node.keywords) != 1:
+        return False
+    keyword = node.keywords[0]
+    if keyword.arg != "maxsplit" or not isinstance(keyword.value, ast.Constant) or keyword.value.value != 1:
+        return False
+    return _message_chain(node.func.value, event_name)
+
+
+def _message_chain(node, event_name):
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if node.func.attr == "get_message_str" and isinstance(node.func.value, ast.Name):
+            return node.func.value.id == event_name and not node.args and not node.keywords
+        if node.func.attr == "strip" and not node.args and not node.keywords:
+            return _message_chain(node.func.value, event_name)
+        if node.func.attr == "removeprefix" and (
+            len(node.args) == 1 and not node.keywords
+            and isinstance(node.args[0], ast.Constant) and node.args[0].value == "/"
+        ):
+            return _message_chain(node.func.value, event_name)
+    return False
+
+
+def _first_token(node, event_name, helpers):
+    if not isinstance(node, ast.Subscript):
+        return False
+    slice_ = node.slice
+    first_only = (
+        isinstance(slice_, ast.Slice) and slice_.lower is None
+        and isinstance(slice_.upper, ast.Constant) and slice_.upper.value == 1 and slice_.step is None
+    )
+    if not first_only:
+        return False
+    return _split_message(node.value, event_name) or _helper_parts(node.value, event_name, helpers)
+
+
+def _custom_root(function, module, filter_name):
+    custom_filter = next((
+        node for node in module.body if isinstance(node, ast.ClassDef) and node.name == filter_name
+    ), None)
+    if custom_filter is None or not any(_call_name(base) == "CustomFilter" for base in custom_filter.bases):
+        return ""
+    decorators = [
+        node for node in function.decorator_list
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name) and node.func.value.id == "filter"
+        and node.func.attr == "custom_filter"
+    ]
+    if len(decorators) != 1 or not decorators[0].args:
+        return ""
+    registered_filter = decorators[0].args[0]
+    if not isinstance(registered_filter, ast.Name) or registered_filter.id != filter_name:
+        return ""
+
+    filter_method = next((
+        node for node in custom_filter.body
+        if isinstance(node, _FUNCTION) and node.name == "filter"
+    ), None)
+    args = (*filter_method.args.posonlyargs, *filter_method.args.args) if filter_method else ()
+    if len(args) < 2 or args[0].arg != "self":
+        return ""
+    event_name = args[1].arg
+
+    helpers = {}
+    for helper in module.body:
+        if not isinstance(helper, _FUNCTION):
+            continue
+        helper_args = (*helper.args.posonlyargs, *helper.args.args)
+        if len(helper_args) == 1 and not (helper.args.kwonlyargs or helper.args.vararg or helper.args.kwarg):
+            helpers[helper.name] = (helper, helper_args[0].arg)
+
+    result = _returned_expression(filter_method)
+    checks = result.values if isinstance(result, ast.BoolOp) and isinstance(result.op, ast.And) else [result]
+    roots = set()
+    root_checks = set()
+    for node in checks:
+        if not isinstance(node, ast.Compare):
+            continue
+        if len(node.ops) != 1 or not isinstance(node.ops[0], ast.Eq) or len(node.comparators) != 1:
+            continue
+        match, expected = node.left, node.comparators[0]
+        if not _first_token(match, event_name, helpers):
+            match, expected = expected, match
+            if not _first_token(match, event_name, helpers):
+                continue
+        if not isinstance(expected, ast.List) or len(expected.elts) != 1:
+            continue
+        value = expected.elts[0]
+        if not isinstance(value, ast.Constant) or not _public_label(value.value):
+            continue
+        roots.add(value.value)
+        root_checks.add(node)
+    if not roots:
+        return ""
+    # All remaining top-level conditions must be recognized session gates.
+    for node in checks:
+        if node in root_checks:
+            continue
+        if isinstance(node, ast.Call) and _call_name(node.func) == "bool" and len(node.args) == 1 and not node.keywords:
+            arg = node.args[0]
+            if isinstance(arg, ast.Attribute) and arg.attr == "is_at_or_wake_command" and isinstance(arg.value, ast.Name) and arg.value.id == event_name:
+                continue
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq):
+            call, value = node.left, node.comparators[0]
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "get_platform_name" and isinstance(call.func.value, ast.Name) and call.func.value.id == event_name and not call.args and not call.keywords and isinstance(value, ast.Constant) and value.value == "aiocqhttp":
+                continue
+        return ""
+    return next(iter(roots)) if len(roots) == 1 else ""
+
+
 def _listener_candidates(function, initializer):
     args = (*function.args.posonlyargs, *function.args.args)
     if len(args) < 2 or args[0].arg != "self":
@@ -216,7 +348,7 @@ def _parse(path, modified_ns, size):
     return ast.parse(content)
 
 
-def plugin_source_evidence(base, directory, module, commands, listeners):
+def plugin_source_evidence(base, directory, module, commands, listeners, custom_handlers=None):
     """Return only vetted docstrings and semantic cues, never raw Python."""
     if type(directory) is not str or not directory or not directory.isidentifier() or type(module) is not str:
         return {}, []
@@ -243,7 +375,8 @@ def plugin_source_evidence(base, directory, module, commands, listeners):
 
     scopes = [tree.body, *(node.body for node in tree.body if isinstance(node, ast.ClassDef))]
     function_index = {}
-    wanted = commands | listeners.keys()
+    custom_handlers = custom_handlers or {}
+    wanted = commands | listeners.keys() | custom_handlers.keys()
     for scope in scopes:
         functions = [node for node in scope if isinstance(node, _FUNCTION)]
         siblings = {node.name: node for node in functions}
@@ -263,4 +396,11 @@ def plugin_source_evidence(base, directory, module, commands, listeners):
         if name in listeners:
             for text, row in _listener_candidates(function, siblings.get("__init__")).items():
                 suggestions[text] = {**row, "scope": listeners[name]}
+        if name in custom_handlers:
+            root = _custom_root(function, tree, custom_handlers[name])
+            if root:
+                suggestions["/" + root] = {
+                    "text": "/" + root, "match": "自定义过滤器",
+                    "condition": "需核对插件内部子命令与唤醒规则", "scope": "group",
+                }
     return found, list(suggestions.values())[:20]

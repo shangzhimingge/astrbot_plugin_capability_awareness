@@ -103,6 +103,10 @@ class PlatformAdapterTypeFilter:
         return self.platform == event.get_platform_name()
 
 
+class CustomFilter:
+    filter = forbidden
+
+
 class Event:
     def __init__(self, admin=False, group=False, session=None):
         self.admin = admin
@@ -323,6 +327,7 @@ def setup_plugin():
         "astrbot.core.platform.message_type": {"MessageType": MessageType},
         "astrbot.core.star.star": {"star_map": {}},
         "astrbot.core.star.filter.command": {"CommandFilter": CommandFilter},
+        "astrbot.core.star.filter.custom_filter": {"CustomFilter": CustomFilter},
         "astrbot.core.star.filter.command_group": {"CommandGroupFilter": CommandGroupFilter},
         "astrbot.core.star.filter.event_message_type": {
             "EventMessageType": MessageType, "EventMessageTypeFilter": EventMessageTypeFilter,

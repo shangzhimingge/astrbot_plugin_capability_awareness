@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from .sanitizer import command_path, identifier, reviewed_text
 
 PLUGIN_NAME = "astrbot_plugin_capability_awareness"
-VERSION = "v1.9.5"
+VERSION = "v1.9.6"
 QUERY_TOOLS = frozenset({"bot_list_capabilities", "bot_capability_details"})
 BOOLEAN_SETTINGS = (
     "allow_public_query", "discover_plugins", "discover_llm_tools", "discover_commands",

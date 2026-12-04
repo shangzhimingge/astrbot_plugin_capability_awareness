@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from .support import (
     CommandFilter,
+    CustomFilter,
     Event,
     EventMessageTypeFilter,
     FakeContext,
@@ -366,6 +367,79 @@ class Plugin:
         self.assertEqual(drafted["listener_candidates"], {
             self.course.name: [{"text": "课表速查", "match": "完整匹配", "scope": "group"}],
         })
+
+    @run_without_io
+    async def test_scoped_help_finds_documented_subcommands_from_registered_custom_filter(self):
+        self.course.root_dir_name = self.course.name
+        custom_class = type("InputFilter", (CustomFilter,), {"__module__": self.course.module_path})
+        listener = handler(self.course, custom_class())
+        listener.handler_name = "listen"
+        self.handlers.append(listener)
+        self.config["public_entries"] = [f"plugin:{self.course.name}"]
+        self.plugin._apply_config()
+        code = """
+def parts(event):
+    return event.get_message_str().strip().removeprefix("/").split(maxsplit=1)
+
+class InputFilter(filter.CustomFilter):
+    def filter(self, event, cfg):
+        return bool(event.is_at_or_wake_command) and event.get_platform_name() == "aiocqhttp" and parts(event)[:1] == ["卫戍"]
+
+class Plugin:
+    @filter.custom_filter(InputFilter, False)
+    async def listen(self, event):
+        raise AssertionError("The third-party handler must not execute")
+"""
+        readme = """
+## 指令
+| 指令 | 用途 |
+| --- | --- |
+| `/卫戍 查询` | 查看赛季统计 |
+| `/卫戍 战绩 [场数]` | 查看最近的战绩 |
+| `/卫戍 绑定` / `/卫戍 解绑` | 操作自己的账号 |
+| `/卫戍 周报 开` / `关` | 仅群管理可更改 |
+| `/卫戍 日报 开` | 仅群管理员可更改 |
+| `/卫戍 禁用` / `/卫戍 启用` | 切换 |
+| `/卫戍 用户` / `/卫戍 查` / `/卫戍 查统计` / `/卫戍 诊断` | 私聊 |
+| `/卫戍 测试` | admin-only |
+| `/其他 公开` | 无关入口 |
+| `/卫戍 假条目 | 单引号不成对 |
+"""
+        async def local_thread(operation, *args):
+            return operation(*args)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / self.course.name
+            root.mkdir()
+            source = root / "main.py"
+            source.write_text(code, encoding="utf-8")
+            (root / "README.md").write_text(readme, encoding="utf-8")
+            adapter_globals = self.plugin._adapter.help_source.__func__.__globals__
+            with patch.dict(adapter_globals, {"get_astrbot_plugin_path": lambda: tmp}):
+                with patch.object(help_dashboard.asyncio, "to_thread", local_thread):
+                    snap = await self.snapshot()
+                    self.main.request.payload = {
+                        "revision": snap["revision"], "provider_id": "", "offset": 0,
+                        "source": self.course.name, "strategy": "local",
+                    }
+                    status, draft = await self.plugin.generate_help()
+                    self.assertEqual(status, 200)
+                    candidates = draft["listener_candidates"][self.course.name]
+                    self.assertEqual([row["text"] for row in candidates], [
+                        "/卫戍", "/卫戍 查询", "/卫戍 战绩", "/卫戍 绑定", "/卫戍 解绑",
+                    ])
+                    self.assertTrue(all(row["scope"] == "group" for row in candidates))
+                    self.assertEqual(candidates[2]["description"], "查看最近的战绩")
+                    self.assertEqual([row["kind"] for row in snap["groups"][0]["entries"]], ["plugin"])
+                    self.assertFalse((await self.snapshot())["draft"]["usage_notes"])
+
+                    for unsafe in (code.replace("and parts", "or parts"), code.replace(
+                        'and parts', 'and event.is_admin() and parts',
+                    )):
+                        source.write_text(unsafe, encoding="utf-8")
+                        _, draft = await self.plugin.generate_help()
+                        self.assertEqual(draft["listener_candidates"], {})
+        self.assertEqual(self.config.writes, 0)
 
     @run_without_io
     async def test_publish_confirmed_listener_usage_only_in_selected_scope(self):
