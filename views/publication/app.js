@@ -122,6 +122,10 @@ function renderTable(restoreFocus = "") {
     select.disabled = busy || !selections.length;
   }
   byId("summary").textContent = "已发现 " + snapshot.plugins.length + " 个插件 · 已选 " + allPicked + " 个简介";
+  byId("count-installed").textContent = String(snapshot.plugins.length);
+  byId("count-enabled").textContent = String(snapshot.plugins.filter(plugin => plugin.active).length);
+  byId("count-selected").textContent = String(allPicked);
+  byId("count-excluded").textContent = String(snapshot.plugins.filter(plugin => isExcluded(rules, plugin)).length);
   byId("row-count").textContent = "显示 " + visible.length + " 个插件";
   const empty = byId("empty");
   empty.hidden = visible.length > 0;
@@ -130,6 +134,8 @@ function renderTable(restoreFocus = "") {
   const rows = document.createDocumentFragment();
   for (const plugin of visible) {
     const row = document.createElement("tr");
+    if (isExcluded(rules, plugin)) row.classList.add("excluded-row");
+    if (!plugin.active) row.classList.add("disabled-row");
     const nameCell = makeCell(row, "plugin-name");
     nameCell.textContent = plugin.label;
     const subtitle = document.createElement("span");

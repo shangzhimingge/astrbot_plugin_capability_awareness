@@ -4,16 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.10.3">
-  <script type="module" src="./app.js"></script>
-  <script type="module" src="./help.js?v=1.10.3"></script>
+  <link rel="stylesheet" href="./style.css?v=1.11.0">
+  <script type="module" src="./app.js?v=1.11.0"></script>
+  <script type="module" src="./help.js?v=1.11.0"></script>
 </head>
 <body>
   <main class="layout">
     <header class="page-header">
-      <div>
-        <h1>能力公开管理</h1>
-        <p>选择 Bot 可以向普通用户介绍哪些插件能力。</p>
+      <div class="app-heading">
+        <span class="app-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 4.7 3 8.2 8 10 5-1.8 8-5.3 8-10V6z"/><path d="m8.5 12 2.4 2.4L16 9.5"/></svg>
+        </span>
+        <div>
+          <div class="eyebrow">BOT CAPABILITIES</div>
+          <h1>能力公开管理</h1>
+          <p>选择 Bot 可以向普通用户介绍哪些插件能力。</p>
+        </div>
       </div>
       <div id="publication-actions" class="actions">
         <button id="refresh" type="button">重新读取</button>
@@ -21,8 +27,8 @@
       </div>
     </header>
     <div class="tabs" role="tablist" aria-label="能力管理">
-      <button id="tab-publication" type="button" role="tab" aria-controls="panel-publication" aria-selected="true">公开范围</button>
-      <button id="tab-help" type="button" role="tab" aria-controls="panel-help" aria-selected="false">功能列表与帮助</button>
+      <button id="tab-publication" type="button" role="tab" aria-controls="panel-publication" aria-selected="true" tabindex="0"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="1.8" fill="var(--soft)"/><circle cx="16" cy="12" r="1.8" fill="var(--soft)"/><circle cx="10" cy="17" r="1.8" fill="var(--soft)"/></svg>公开范围</button>
+      <button id="tab-help" type="button" role="tab" aria-controls="panel-help" aria-selected="false" tabindex="-1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-2.3-2-5.5-2.5-9-1v14c3.5-1.5 6.7-1 9 1 2.3-2 5.5-2.5 9-1V5c-3.5-1.5-6.7-1-9 1zM12 6v14"/><path d="M6 9h3M15 9h3"/></svg>功能列表与帮助</button>
     </div>
     <section id="panel-publication" role="tabpanel" aria-labelledby="tab-publication">
     <p id="message" class="message" role="status" aria-live="polite">正在读取插件和配置…</p>
@@ -35,7 +41,7 @@
             <p id="summary"></p>
           </div>
           <div class="filters">
-            <input id="search" type="search" placeholder="搜索插件名称或 ID" aria-label="搜索插件名称或 ID" autocomplete="off">
+            <div class="search-field"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg><input id="search" type="search" placeholder="搜索插件名称或 ID" aria-label="搜索插件名称或 ID" autocomplete="off"></div>
             <select id="status-filter" aria-label="筛选插件状态或公开分组">
               <option value="all">全部状态</option>
               <option value="active">已启用</option>
@@ -43,6 +49,12 @@
               <option value="excluded">不公开</option>
             </select>
           </div>
+        </div>
+        <div class="overview" aria-label="插件概览">
+          <div class="metric"><span>已安装</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><strong id="count-installed">—</strong></div>
+          <div class="metric mint"><span>已启用</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8 12 2.6 2.6 5.4-5.4"/></svg><strong id="count-enabled">—</strong></div>
+          <div class="metric selected"><span>简介已选</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.4-6 9-6 9 6 9 6-3.4 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></svg><strong id="count-selected">—</strong></div>
+          <div class="metric muted"><span>不公开</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><strong id="count-excluded">—</strong></div>
         </div>
         <div class="options">
           <fieldset class="automatic-options">
@@ -72,7 +84,7 @@
           </table>
         </div>
         <p id="empty" class="empty" hidden></p>
-        <div class="table-footer"><span id="row-count"></span></div>
+        <div class="table-footer"><span id="row-count"></span><span class="scroll-tip">左右滑动查看所有公开选项</span></div>
       </section>
 
       <details class="panel settings">
@@ -103,40 +115,54 @@
               <h2 id="help-settings-title">生成与发布</h2>
               <p>按已保存的公开范围生成草稿。确认内容后发布，聊天触发才会生效。</p>
             </div>
+            <button id="help-refresh" type="button">重新读取</button>
+          </div>
+          <div class="help-form-content">
+            <div class="form-group">
+              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg>生成设置</h3>
+              <div class="help-fields">
+                <div class="model-field">
+                  <span id="help-provider-label">AI 模型</span>
+                  <button id="help-provider" class="model-picker-button" type="button" aria-haspopup="dialog"
+                    aria-expanded="false" aria-controls="help-provider-panel" aria-labelledby="help-provider-label help-provider-value">
+                    <span id="help-provider-value">请选择模型</span>
+                  </button>
+                </div>
+                <label>每批模型超时（秒）
+                  <input id="help-model-timeout" type="number" min="5" max="300" step="1" value="50" required>
+                </label>
+              </div>
+            </div>
+            <div class="form-group">
+              <h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h4"/></svg>列表与触发词</h3>
+              <div class="help-fields trigger-fields">
+                <label>列表标题 <input id="help-title" type="text" maxlength="60" required></label>
+                <label>列表触发词
+                  <textarea id="help-list-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
+                </label>
+                <label>指令帮助触发词
+                  <textarea id="help-page-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
+                </label>
+                <label class="image-output-option"><input id="help-image-output" type="checkbox"> 图片输出 <small>启用后，聊天中的功能列表与插件帮助以图片卡片发送</small></label>
+              </div>
+              <p id="help-trigger-format" class="help-example">每行一个触发词，也可用逗号或顿号分隔。两组可共用同一触发词。</p>
+              <p id="help-example" class="help-example"></p>
+            </div>
+          </div>
+          <div class="help-actionbar">
+            <p>生成草稿 → 预览编辑 → 保存发布</p>
             <div class="actions">
-              <button id="help-refresh" type="button">重新读取</button>
               <button id="help-generate-local" type="button">仅用本地资料生成</button>
-              <button id="help-generate" type="button">一键生成</button>
+              <button id="help-generate" class="tonal" type="button">一键生成</button>
               <button class="primary" id="help-publish" type="submit">保存并发布</button>
             </div>
           </div>
-          <div class="settings-grid help-fields">
-            <div class="model-field">
-              <span id="help-provider-label">AI 模型</span>
-              <button id="help-provider" class="model-picker-button" type="button" aria-haspopup="dialog"
-                aria-expanded="false" aria-controls="help-provider-panel" aria-labelledby="help-provider-label help-provider-value">
-                <span id="help-provider-value">请选择模型</span>
-              </button>
-            </div>
-            <label>每批模型超时（秒）
-              <input id="help-model-timeout" type="number" min="5" max="300" step="1" value="50" required>
-            </label>
-            <label>列表标题 <input id="help-title" type="text" maxlength="60" required></label>
-            <label class="image-output-option"><input id="help-image-output" type="checkbox"> 图片输出 <small>启用后，聊天中的功能列表与插件帮助以图片卡片发送</small></label>
-            <label>列表触发词
-              <textarea id="help-list-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
-            </label>
-            <label>指令帮助触发词
-              <textarea id="help-page-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
-            </label>
-          </div>
-          <p id="help-trigger-format" class="help-example">每行一个触发词，也可用逗号或顿号分隔。两组可共用同一触发词。</p>
-          <p id="help-example" class="help-example"></p>
         </section>
 
         <div class="help-layout">
           <section class="panel help-content" aria-labelledby="help-preview-title">
             <h2 id="help-preview-title">聊天预览</h2>
+            <p>与当前草稿实时同步，发布前可在此核对。</p>
             <label class="preview-control">预览内容 <select id="help-preview-selection"></select></label>
             <pre id="help-preview"></pre>
           </section>
@@ -146,7 +172,7 @@
             <p id="help-version"></p>
             <div class="help-draft-actions">
               <label class="preview-control">功能 <select id="help-draft-selection"></select></label>
-              <button id="help-generate-plugin" type="button" disabled>仅生成此插件</button>
+              <button id="help-generate-plugin" class="tonal" type="button" disabled>仅生成此插件</button>
             </div>
             <label class="preview-control">列表显示名
               <input id="help-display-name" class="help-note" type="text" maxlength="16">

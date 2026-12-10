@@ -1,7 +1,7 @@
-import {createModelPicker} from "./model-picker.js?v=1.10.3";
+import {createModelPicker} from "./model-picker.js?v=1.11.0";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.10.3";
+const EDITOR_VERSION = "v1.11.0";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -302,6 +302,8 @@ async function load({keepEdits = false, keepCandidates = false} = {}) {
 function changeTab(showHelp) {
   publicationTab.setAttribute("aria-selected", String(!showHelp));
   helpTab.setAttribute("aria-selected", String(showHelp));
+  publicationTab.tabIndex = showHelp ? -1 : 0;
+  helpTab.tabIndex = showHelp ? 0 : -1;
   get("panel-publication").hidden = showHelp;
   get("publication-actions").hidden = showHelp;
   get("panel-help").hidden = !showHelp;
@@ -311,6 +313,16 @@ function changeTab(showHelp) {
 
 publicationTab.addEventListener("click", () => changeTab(false));
 helpTab.addEventListener("click", () => changeTab(true));
+for (const tab of [publicationTab, helpTab]) {
+  tab.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const showHelp = event.key === "End" || (event.key !== "Home" && tab === publicationTab);
+    const target = showHelp ? helpTab : publicationTab;
+    if (target !== tab) changeTab(showHelp);
+    target.focus();
+  });
+}
 get("help-retry").addEventListener("click", () => load());
 get("help-refresh").addEventListener("click", () => {
   if (!dirty || window.confirm("重新读取会放弃未发布的编辑，继续吗？")) load();
