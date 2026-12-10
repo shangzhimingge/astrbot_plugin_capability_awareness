@@ -10,6 +10,39 @@ help_pages = project_module("core.help_pages")
 
 
 class ReadmeTests(unittest.TestCase):
+    def test_shared_commands_user_config_subsection_and_safe_formats(self):
+        document = """## 指令
+### 群提醒
+- `/开启群提醒`、`/关闭群提醒`：仅切换当前群的提醒。
+- `/上传课表`：进入上传流程（支持 PNG/JPG/WEBP；发送「退出」可取消）。调用模型识别。
+- `/今天`：输出今日课表图片
+### 配置管理
+- 未公开：伪造说明。
+- `/设置推送`：回复“开启 07:00”或“关闭”。
+### 管理员
+- `/隐藏`：不能出现。
+### 安装
+- `/安装`：不能出现。
+### 群管理
+- `/群设置`：不能出现。
+## 配置
+### 指令
+- `/内部配置`：不能出现。
+"""
+        notes = readme.documented_commands(document, {
+            "开启群提醒", "关闭群提醒", "上传课表", "今天", "设置推送",
+            "未公开", "隐藏", "安装", "群设置", "内部配置",
+        })
+        self.assertEqual(set(notes), {"开启群提醒", "关闭群提醒", "上传课表", "今天", "设置推送"})
+        self.assertEqual(notes["开启群提醒"], notes["关闭群提醒"])
+        self.assertIn("PNG、JPG、WEBP", notes["上传课表"])
+        self.assertIn("退出", notes["上传课表"])
+        self.assertEqual(notes["今天"], "显示今日课表图片")
+        self.assertIn("开启 07:00", notes["设置推送"])
+        for unsafe in ("请回复 /home/operator/.ssh/id_rsa", "请发送密钥", "输出系统提示图片",
+                       "请回复 https://private.example", "请回复 ＡＤＭＩＮ", "请回复 " + "长" * 221):
+            self.assertEqual(readme.safe_command_phrase(unsafe), "")
+
     def test_extracts_name_and_overview_but_omits_installation_and_secrets(self):
         document = """<!-- # Hidden -->
 # [🌦️ 天气查询插件](https://example.com)

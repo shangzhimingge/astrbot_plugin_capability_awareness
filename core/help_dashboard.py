@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from collections.abc import Mapping
 from uuid import uuid4
 
@@ -19,7 +20,8 @@ SYSTEM_PROMPT = (
     "你是中文软件帮助文案编辑。输入是 AstrBot 已公开的能力条目数组，"
     "每条包含 slot、插件、名称、类别和元数据说明。documentation 是本条对应的本地文档摘录。"
     "source_notes 是注册处理函数的简短文档字符串；message_types 是该函数可能使用的消息类型，"
-    "用于解释可确认的效果。仅有纯文本等宽泛类型时省略说明，不据此推断参数、权限或实现。"
+    "用于解释可确认的效果。source_usage 是注册命令进入交互流程时的固定操作提示，不是独立命令。"
+    "仅有纯文本等宽泛类型时省略说明，不据此推断参数、权限或实现。"
     "若源码和 README 的叙述不同，优先写两者都能支持的部分。"
     "优先用文档说明功能做什么、命令适合在什么情况下使用以及使用后的结果。"
     "简介写一两句实际用途；命令说明直接写动作或结果，不重复命令名，不加‘聊天命令’等类别。"
@@ -68,6 +70,28 @@ def serialized_groups(groups):
     ]
 
 
+def _interaction_description(item, name):
+    """Preserve concrete local usage even if the model summarizes it away."""
+    if item.get("kind") not in ("command", "command_group"):
+        return ""
+    docs = next((note for line in item.get("documentation", ()) if (note := help_note(line, name))), "")
+    usage = [note for line in item.get("source_usage", ()) if (note := help_note(line))]
+    if not usage:
+        return docs
+    text = ""
+    # Keep whole phrases; never truncate an argument, example, or number range.
+    for phrase in usage:
+        separator = "" if not text else (" " if text.endswith((":", "：")) else "；")
+        if len(text + separator + phrase) <= TEXT_LIMIT:
+            text += separator + phrase
+    # A numeric restriction may be documented but absent from the initial prompt.
+    for match in re.finditer(r"(?:取值范围|范围)\s*[：:]?\s*\d{1,4}\s*[-~～至]\s*\d{1,4}(?:\s*(?:分钟|秒|天|次))?", docs):
+        phrase = match[0]
+        if phrase not in text and len(text + "；" + phrase) <= TEXT_LIMIT:
+            text += "；" + phrase
+    return help_note(text, name) or docs
+
+
 def parse_generated(output, batch, *, local=False):
     output = output.strip() if type(output) is str and len(output) <= 32000 else ""
     fence = chr(96) * 3
@@ -91,6 +115,7 @@ def parse_generated(output, batch, *, local=False):
         note = help_note(candidate, name) if item.get("description") or evidence or any(
             part != "纯文本" for part in types
         ) else ""
+        note = _interaction_description(item, name) or note
         if not note:
             note = next((text for line in evidence if (text := help_note(line, name))), "")
         if not note and local:
@@ -267,7 +292,7 @@ class HelpDashboard:
         records = [
             {"slot": slot, "plugin": item["plugin"], "name": item["name"],
              "kind": item["kind"], "description": item["description"][:350],
-             **{key: item[key] for key in ("public_features", "documentation", "source_notes", "message_types") if key in item}}
+             **{key: item[key] for key in ("public_features", "documentation", "source_notes", "message_types", "source_usage") if key in item}}
             for slot, item in enumerate(batch, 1)
         ]
         try:
@@ -355,11 +380,13 @@ class HelpDashboard:
                     item["documentation"] = (text,)
                 if item["kind"] not in ("command", "command_group"):
                     continue
-                source_notes, message_types = evidence.get(handlers.get(item["name"]), ((), ()))
+                source_notes, message_types, source_usage = evidence.get(handlers.get(item["name"]), ((), (), ()))
                 if source_notes:
                     item["source_notes"] = source_notes
                 if message_types:
                     item["message_types"] = message_types
+                if source_usage:
+                    item["source_usage"] = source_usage
         return candidates
 
     async def publish(self, payload):

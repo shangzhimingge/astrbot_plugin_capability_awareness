@@ -1,9 +1,11 @@
 """Read static evidence from the source module of a registered AstrBot handler."""
 
 import ast
+import re
 from functools import lru_cache
 from pathlib import Path
 
+from .readme import safe_command_phrase
 from .sanitizer import command_path, is_management, reviewed_text
 
 MAX_SOURCE_BYTES = 768 * 1024
@@ -43,6 +45,51 @@ def _docstring(function):
     )[:2]
 
 
+def _outer_statements(body):
+    """Inspect direct handler statements and try bodies, not conditional branches."""
+    for statement in body:
+        yield statement
+        if isinstance(statement, ast.Try):
+            yield from _outer_statements(statement.body)
+
+
+_USAGE_ACTION = re.compile(r"发送|回复|粘贴|输入|上传|发「|可先发|取消")
+
+
+def _interaction_notes(function, event_name):
+    statements = list(_outer_statements(function.body))
+    if _checks_admin(function) or not any(
+        isinstance(statement, _FUNCTION) and any(
+            isinstance(decoration, ast.Call) and _call_name(decoration.func) == "session_waiter"
+            for decoration in statement.decorator_list
+        )
+        for statement in statements
+    ):
+        return ()
+    notes = {}
+    for statement in statements:
+        if not isinstance(statement, (ast.Expr, ast.Return)):
+            continue
+        call = statement.value
+        if isinstance(call, ast.Yield):
+            call = call.value
+        if not (
+            isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "plain_result" and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == event_name and len(call.args) == 1 and not call.keywords
+            and isinstance(call.args[0], ast.Constant) and type(call.args[0].value) is str
+        ):
+            continue
+        raw = call.args[0].value
+        if len(raw) > 1024 or not _USAGE_ACTION.search(raw):
+            continue
+        for part in re.split(r"[\n。；]+", raw):
+            if note := safe_command_phrase(part):
+                if not is_management(note):
+                    notes[note] = None
+    return tuple(notes)[:8]
+
+
 def _handler_evidence(function, siblings):
     prose = _docstring(function)
     args = (*function.args.posonlyargs, *function.args.args)
@@ -66,7 +113,7 @@ def _handler_evidence(function, siblings):
                             types[component] = None
         if component := _COMPONENTS.get(_call_name(target)):
             types[component] = None
-    return prose, tuple(types)[:6]
+    return prose, tuple(types)[:6], _interaction_notes(function, event_name)
 
 
 def _message_text(node, event_name, aliases):

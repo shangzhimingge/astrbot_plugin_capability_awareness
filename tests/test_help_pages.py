@@ -81,6 +81,78 @@ class HelpPageTests(unittest.TestCase):
         return await self.plugin.publish_help()
 
     @run_without_io
+    async def test_single_plugin_generation_preserves_conversation_arguments(self):
+        self.course.root_dir_name = self.course.name
+        records = [
+            ("绑定课表", "bind", True),
+            ("设置每日推送", "push", True),
+            ("设置提醒时间", "remind", True),
+            ("管理课表", "admin", False),
+            ("关闭提醒", "disabled", False),
+        ]
+        for name, method, public in records:
+            node = handler(self.course, CommandFilter(name), *([] if public or method == "disabled" else [PermissionTypeFilter(PermissionType.ADMIN)]), enabled=method != "disabled", desc="")
+            node.handler_name = method
+            self.handlers.append(node)
+        code = """
+class Plugin:
+    async def bind(self, event):
+        yield event.plain_result("请在 120 秒内发送课表图片。若只有周次，可先发「课表补充 第一周周一 YYYY-MM-DD」；发送「退出」取消。")
+        @session_waiter(timeout=120)
+        async def waiter(controller, evt):
+            pass
+    async def push(self, event):
+        yield event.plain_result("请回复以下格式：\\n开启 HH:MM（例如：开启 07:00）\\n或回复关闭")
+        @session_waiter(timeout=120)
+        async def waiter(controller, evt):
+            pass
+    async def remind(self, event):
+        yield event.plain_result("请回复提前提醒的分钟数")
+        @session_waiter(timeout=120)
+        async def waiter(controller, evt):
+            pass
+"""
+        readme_text = """## 指令
+### 配置管理
+- `/设置提醒时间`：设置开课前提醒（回复分钟数，范围 1-120）。
+### 管理员
+- `/管理课表`：HIDDEN_ADMIN_DETAILS。
+- `/关闭提醒`：HIDDEN_DISABLED_DETAILS。
+"""
+        async def local_thread(operation, *args):
+            return operation(*args)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / self.course.name
+            root.mkdir()
+            (root / "main.py").write_text(code, encoding="utf-8")
+            (root / "README.md").write_text(readme_text, encoding="utf-8")
+            adapter_globals = self.plugin._adapter.help_source.__func__.__globals__
+            with patch.dict(adapter_globals, {"get_astrbot_plugin_path": lambda: tmp}):
+                with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+                    with patch.object(help_dashboard.asyncio, "to_thread", local_thread):
+                        snap = await self.snapshot()
+                        for strategy in ("model", "local"):
+                            self.context.generate_text = json.dumps({str(i): {"description": "操作课表。"} for i in range(1, 11)})
+                            self.main.request.payload = {
+                                "revision": snap["revision"], "provider_id": "chat-test", "offset": 0,
+                                "source": self.course.name, "strategy": strategy,
+                            }
+                            status, draft = await self.plugin.generate_help()
+                            self.assertEqual(status, 200)
+                            self.assertFalse(draft["listener_candidates"])
+                            notes = draft["descriptions"]
+                            key = f"command:{self.course.name}:"
+                            for name, expected in (("绑定课表", "课表补充 第一周周一 YYYY-MM-DD"), ("设置每日推送", "开启 07:00"), ("设置提醒时间", "范围 1-120")):
+                                self.assertIn(expected, notes[key + name])
+                            self.assertIn("退出", notes[key + "绑定课表"])
+                            self.assertIn("关闭", notes[key + "设置每日推送"])
+                            self.assertNotIn(key + "关闭提醒", notes)
+                            self.assertNotIn(key + "管理课表", notes)
+                        self.assertNotIn("HIDDEN_", self.context.generation_calls[-1]["prompt"])
+                        self.assertEqual(self.config.writes, 0)
+
+    @run_without_io
     async def test_generation_uses_selected_model_and_only_public_catalog(self):
         self.config["reviewed_descriptions"] = [{"id": f"plugin:{self.own.name}", "description": self.own.desc}]
         self.plugin._apply_config()

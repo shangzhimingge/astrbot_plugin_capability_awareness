@@ -8,6 +8,47 @@ source_help = project_module("core.source_help")
 
 
 class SourceHelpTests(unittest.TestCase):
+    def test_session_waiter_prompts_are_attached_to_registered_handler_only(self):
+        code = """
+class Plugin:
+    async def bind(self, event):
+        if hidden:
+            yield event.plain_result("回复隐藏分支")
+        try:
+            yield event.plain_result("请在 120 秒内发送 PNG/JPG/WEBP。若只有周次，可先发「补充 第一周周一 YYYY-MM-DD」；发送「退出」取消。")
+            yield event.plain_result("请回复 /home/operator/.ssh/id_rsa")
+            yield event.plain_result("请发送密钥")
+            yield event.plain_result(f"回复{private_data}")
+            @session_waiter(timeout=120)
+            async def waiter(controller, evt):
+                await evt.send(evt.plain_result("回复隐藏回调"))
+            await waiter(event)
+        finally:
+            pass
+
+    async def restricted(self, event):
+        if not event.is_admin():
+            return
+        yield event.plain_result("请回复隐藏权限")
+        @session_waiter(timeout=120)
+        async def waiter(controller, evt):
+            pass
+"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "demo"
+            root.mkdir()
+            (root / "main.py").write_text(code, encoding="utf-8")
+            evidence, candidates = source_help.plugin_source_evidence(
+                tmp, "demo", "plugins.demo.main", {"bind", "restricted"}, {},
+            )
+        self.assertFalse(candidates)
+        usage = "；".join(evidence["bind"][2])
+        for expected in ("PNG、JPG、WEBP", "补充 第一周周一 YYYY-MM-DD", "退出"):
+            self.assertIn(expected, usage)
+        for forbidden in ("隐藏", "id_rsa", "密钥", "private_data"):
+            self.assertNotIn(forbidden, usage)
+        self.assertEqual(evidence["restricted"][2], ())
+
     def test_only_extracts_safe_information_from_requested_functions(self):
         code = """
 raise RuntimeError("the file must never be imported")
@@ -54,8 +95,8 @@ class Plugin:
                 tmp, "quote", "data.plugins.quote.commands.handler", {"show", "dice"}, {"on_group": "group"},
             )
         self.assertEqual(evidence, {
-            "show": (("发送一张当前成绩卡。",), ("图片",)),
-            "dice": ((), ("骰子",)),
+            "show": (("发送一张当前成绩卡。",), ("图片",), ()),
+            "dice": ((), ("骰子",), ()),
         })
         self.assertEqual(candidates, [
             {"text": "/语录", "match": "完整匹配", "scope": "group"},

@@ -1,6 +1,7 @@
 """Extract bounded help evidence from local plugin documentation."""
 
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,6 +19,12 @@ _USAGE_FILES = (
 _RESTRICTED_SECTION = re.compile(
     r"^[^\w]*(?:安装|部署|配置|权限|管理|更新|致谢|许可|installation|setup|configuration|admin|license|changelog)", re.I,
 )
+_COMMAND_SECTION = re.compile(r"^(?:命令|指令|聊天命令|使用说明|commands?|usage)$", re.I)
+_USER_CONFIG_SUBSECTION = re.compile(r"^(?:配置管理|配置命令|configuration commands)$", re.I)
+# Only fixed, conventional attachment format labels may contain a slash.
+_FORMATS = re.compile(r"(?<![\w./])(?:PNG|JPG|JPEG|WEBP|GIF|ICS|XLSX|XLS|DOCX|PDF|JSON|TXT|HTML)(?:\s*/\s*(?:PNG|JPG|JPEG|WEBP|GIF|ICS|XLSX|XLS|DOCX|PDF|JSON|TXT|HTML))+(?![\w./])")
+_DOTTED_FORMATS = re.compile(r"(?<![\w./])\.(?:json|txt|ics|xlsx|xls|docx|pdf|png|jpg|jpeg|webp|html)(?:\s*/\s*\.(?:json|txt|ics|xlsx|xls|docx|pdf|png|jpg|jpeg|webp|html))+(?![\w./])", re.I)
+_RESTRICTED_USAGE = re.compile(r"管理员|群管理|仅限|权限|私有|内部|敏感|\b(?:admin(?:istrator)?s?|permissions?|private|internal)\b", re.I)
 _COMMAND_COLUMNS = {"命令", "指令", "聊天命令", "用法", "触发词", "command", "usage"}
 _DESCRIPTION_COLUMNS = ("说明", "描述", "用途", "作用", "description", "功能")
 _USAGE_SEPARATOR = re.compile(r"\s*[：:]\s*|\s+[-—–]\s+")
@@ -43,6 +50,42 @@ def clean_line(value):
     value = _HTML_TAG.sub("", value)
     value = value.replace(chr(96), "").replace("**", "").replace("__", "")
     return reviewed_text(value.strip("#* \t"), 220)
+
+
+def safe_command_phrase(value):
+    """Sanitize short descriptive usage, without accepting arbitrary paths or instructions."""
+    if type(value) is not str:
+        return ""
+    raw = unicodedata.normalize("NFKC", value).strip()
+    if _RESTRICTED_USAGE.search(raw):
+        return ""
+    for pattern in (_FORMATS, _DOTTED_FORMATS):
+        raw = pattern.sub(lambda match: re.sub(r"\s*/\s*", "、", match[0]), raw)
+    # Only normalize literal user-facing output wording and prompt politeness.
+    if raw.startswith("输出") and not is_management(raw) and re.fullmatch(r"输出[\w ]{1,36}(?:图片|图表|文本|列表|结果)[。.]?", raw):
+        raw = "显示" + raw[2:]
+    if re.match(r"^请(?:在|回复|发送|输入|粘贴|上传)", raw):
+        raw = raw[1:]
+    note = reviewed_text(raw, 221)
+    return note if len(note) <= 220 else ""
+
+
+def command_document_note(value):
+    if _RESTRICTED_USAGE.search(unicodedata.normalize("NFKC", value)):
+        return ""
+    note = clean_line(value)
+    if note and not _RESTRICTED_USAGE.search(note):
+        return note
+    # An unsafe clause is omitted, never repaired by stripping paths or keywords.
+    raw = _LINK.sub(r"\1", _IMAGE.sub("", value))
+    raw = _HTML_TAG.sub("", raw).replace(chr(96), "").replace("**", "").replace("__", "")
+    parts = re.split(r"(?<=。)|(?<=；)", raw)
+    accepted = []
+    for part in parts:
+        if note := safe_command_phrase(part):
+            if len("".join(accepted) + note) <= 220:
+                accepted.append(note)
+    return "".join(accepted)
 
 
 def document_lines(text, limit):
@@ -98,6 +141,8 @@ def documented_commands(text, commands):
     names = {name.casefold(): name for name in commands}
     descriptions = {}
     restricted_level = None
+    command_level = None
+    config_level = None
     pending = ""
     command_column, note_column = 0, 1
     for line in document_lines(text, 800):
@@ -109,7 +154,20 @@ def documented_commands(text, commands):
             level = len(heading[1])
             if restricted_level is not None and level > restricted_level:
                 continue
-            restricted_level = level if _RESTRICTED_SECTION.match(heading[2]) else None
+            if command_level is not None and level <= command_level:
+                command_level = None
+            if config_level is not None and level <= config_level:
+                config_level = None
+            if _COMMAND_SECTION.fullmatch(heading[2].strip()):
+                command_level = level
+            in_user_config = command_level is not None and level > command_level and _USER_CONFIG_SUBSECTION.fullmatch(heading[2].strip())
+            if in_user_config:
+                config_level = level
+            normalized_heading = unicodedata.normalize("NFKC", heading[2])
+            restricted_level = level if (
+                (_RESTRICTED_SECTION.match(normalized_heading) or _RESTRICTED_USAGE.search(normalized_heading))
+                and not in_user_config
+            ) else None
             pending = ""
             if restricted_level is not None:
                 continue
@@ -133,19 +191,30 @@ def documented_commands(text, commands):
             command_column, note_column = 0, 1
             parts = _USAGE_SEPARATOR.split(line.lstrip("-*• "), maxsplit=1)
 
-        raw_name = parts[0].replace(chr(96), "").replace("**", "").strip().lstrip("/")
-        raw_name = _USAGE_ARGUMENT.sub("", raw_name)
-        path = command_path(" ".join(raw_name.split()))
-        if name := names.get(path.casefold()):
+        spans = list(_CODE_SPAN.finditer(parts[0]))
+        # Multiple inline-code labels separated by punctuation share a description.
+        residue = _CODE_SPAN.sub("", parts[0]).replace("**", "")
+        shared = bool(spans and not re.sub(r"[\s/、，,;；]", "", residue))
+        labels = [span[1] for span in spans] if shared else [parts[0]]
+        matches = []
+        for label in labels:
+            raw_name = label.replace(chr(96), "").replace("**", "").strip()
+            if config_level is not None and not raw_name.startswith("/"):
+                continue
+            path = command_path(" ".join(_USAGE_ARGUMENT.sub("", raw_name.lstrip("/")).split()))
+            if name := names.get(path.casefold()):
+                matches.append(name)
+        if matches:
             if len(parts) > 1:
-                if note := clean_line(parts[1]):
-                    descriptions.setdefault(name, note)
+                if note := command_document_note(parts[1]):
+                    for name in matches:
+                        descriptions.setdefault(name, note)
                 pending = ""
-            elif heading:
-                pending = name
+            elif heading and config_level is None:
+                pending = matches[0]
             continue
         if pending:
-            if not line.startswith(("|", "-", "*", chr(96))) and (note := clean_line(line)):
+            if not line.startswith(("|", "-", "*", chr(96))) and (note := command_document_note(line)):
                 descriptions.setdefault(pending, note)
             pending = ""
     return descriptions

@@ -3,7 +3,7 @@
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
-    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.10.2-blue.svg" alt="Version v1.10.2" /></a>
+    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.10.3-blue.svg" alt="Version v1.10.3" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%3E%3D4.29.0-orange.svg" alt="AstrBot 4.29.0+" /></a>
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+" /></a>
@@ -82,7 +82,7 @@
 
 部分插件使用自定义消息过滤器接收指令。生成帮助时，能够静态确认的入口及其 README 指令会显示在「候选触发词」中。逐条点「加入用法」后可在聊天预览中核对，再保存并发布。
 
-模型会参考已公开的注册信息、审阅说明和本地文档，包括 README、USAGE、HELP 和 COMMANDS。源码分析只在本地读取相关 Python 模块的简短文档字符串和固定消息类型线索。群消息监听器中的字面触发词、部分配置前缀和固定命令映射会作为待核对的候选。源码不会被执行，模型也不会收到整份代码。
+模型会参考已公开的注册信息、审阅说明和本地文档，包括 README、USAGE、HELP 和 COMMANDS。源码分析只在本地读取相关 Python 模块的简短文档字符串、固定消息类型线索和已公开注册命令中可安全提取的会话交互提示。README 同一行的多个命令和命令章节下的公开操作设置也会分开识别。经检查的命令用法、回复格式及参数范围优先保留，避免 AI 概括时遗漏；绑定、输入或取消等会话内操作附在所属命令说明中，不会注册为新的命令。群消息监听器中的字面触发词、部分配置前缀和固定命令映射会作为待核对的候选。源码不会被执行，模型也不会收到整份代码。
 
 功能名优先采用手动简称或插件展示名，也可从本地 README 的标题和简介中提取。帮助页按聊天命令、模型工具和补充能力分段，缺少可靠说明的命令只显示注册名。发送给聊天用户的内容仍会按公开范围和当前会话权限过滤。管理页预览使用全局范围，因此具体会话可能看到更少条目。
 
