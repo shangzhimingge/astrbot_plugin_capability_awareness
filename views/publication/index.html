@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.12.1">
-  <script type="module" src="./app.js?v=1.12.1"></script>
-  <script type="module" src="./help.js?v=1.12.1"></script>
+  <link rel="stylesheet" href="./style.css?v=1.13.0">
+  <script type="module" src="./app.js?v=1.13.0"></script>
+  <script type="module" src="./help.js?v=1.13.0"></script>
 </head>
 <body>
   <main class="layout">
@@ -169,7 +169,7 @@
           </section>
           <section class="panel help-content" aria-labelledby="help-draft-title">
             <h2 id="help-draft-title">编辑帮助</h2>
-            <p>配置指令和别名自动加入草稿。删除仅影响帮助，不停用原指令；保存并发布后生效。</p>
+            <p>可调整指令顺序、显示名和说明。并入主指令后共用说明，选「独立显示」可拆分。修改仅影响帮助，保存并发布后生效。</p>
             <p id="help-version"></p>
             <div class="help-draft-actions">
               <label class="preview-control">功能 <select id="help-draft-selection"></select></label>
@@ -178,6 +178,11 @@
             <label class="preview-control">列表显示名
               <input id="help-display-name" class="help-note" type="text" maxlength="16">
             </label>
+            <details id="help-removed" hidden>
+              <summary id="help-removed-title">已从帮助删除</summary>
+              <div id="help-removed-list" class="command-actions"></div>
+            </details>
+            <div id="help-draft-entries"></div>
             <section id="help-listener-candidates" aria-labelledby="help-listener-title" hidden>
               <h3 id="help-listener-title">候选触发词</h3>
               <ul id="help-listener-list"></ul>
@@ -193,11 +198,6 @@
               </label>
               <div id="help-usage-actions" class="command-actions"></div>
             </section>
-            <details id="help-removed" hidden>
-              <summary id="help-removed-title">已从帮助删除</summary>
-              <div id="help-removed-list" class="command-actions"></div>
-            </details>
-            <div id="help-draft-entries"></div>
           </section>
         </div>
       </form>

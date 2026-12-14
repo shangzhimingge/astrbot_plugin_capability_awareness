@@ -134,52 +134,146 @@ def generated_commands(value):
     return result
 
 
+def command_key_source(key):
+    if type(key) is not str or len(key) > 210:
+        return ""
+    kind, _, path = key.partition(":")
+    source, _, name = path.partition(":")
+    if not identifier(source) or kind not in ("command", "configured"):
+        return ""
+    return source if (command_path(name) if kind == "command" else public_trigger(name)) else ""
+
+
 def deleted_commands(value):
-    if type(value) is not list or len(value) > 4096:
+    if type(value) is not list or len(value) > 4096 or not all(map(command_key_source, value)):
         return None
-    for item in value:
-        if type(item) is not str or len(item) > 210:
-            return None
-        kind, _, path = item.partition(":")
-        source, _, name = path.partition(":")
-        if not identifier(source) or kind not in ("command", "configured"):
-            return None
-        if not (command_path(name) if kind == "command" else public_trigger(name)):
-            return None
     return sorted(set(value))
 
 
+def command_layout(value, allowed=None, *, prune=False):
+    """Order and display overrides refer to original IDs, never to edited labels."""
+    if not isinstance(value, dict) or len(value) > 4096:
+        return None
+    result = {}
+    count = 0
+    for source, rows in value.items():
+        if not identifier(source) or type(rows) is not list:
+            return None
+        count += len(rows)
+        if count > 8192:
+            return None
+        seen = set()
+        merged = set()
+        targets = set()
+        clean = []
+        for row in rows:
+            if not isinstance(row, dict) or row.keys() - {"id", "name", "merge"}:
+                return None
+            key = row.get("id")
+            if command_key_source(key) != source or key in seen:
+                return None
+            seen.add(key)
+            if allowed is not None and key not in allowed:
+                if prune:
+                    continue
+                return None
+            item = {"id": key}
+            if "name" in row:
+                name = public_trigger(row["name"])
+                if not name:
+                    return None
+                item["name"] = name
+            if "merge" in row:
+                # An explicit empty value detaches an automatically mapped alias.
+                target = row["merge"]
+                if target != "" and not command_path(target):
+                    return None
+                if target and allowed is not None and f"command:{source}:{target}" not in allowed:
+                    if not prune:
+                        return None
+                    target = ""
+                item["merge"] = target
+                if target and key.startswith("command:"):
+                    merged.add(key.split(":", 2)[2])
+                    targets.add(target)
+            clean.append(item)
+        if merged & targets:  # Registered commands can only join a top-level command.
+            return None
+        if clean:
+            result[source] = clean
+    return result
+
+
 def published_groups(groups, draft):
-    """Keep the editor's full catalog. Apply removals only to chat help."""
+    """Apply deletions and parent visibility without altering the editor catalog."""
     deleted = set(draft.get("deleted_commands", ()))
-    if not deleted:
+    layouts = draft.get("command_layout", {})
+    if not deleted and not layouts:
         return groups
     result = []
     for group in groups:
-        entries = [entry for entry in group.entries if entry.id not in deleted]
+        visible = {entry.id for entry in group.entries} - deleted
+        for row in layouts.get(group.source, ()):
+            if row.get("merge") and f"command:{group.source}:{row['merge']}" not in visible:
+                visible.discard(row["id"])
+        entries = [entry for entry in group.entries if entry.id in visible]
         if entries:
             result.append(group._replace(entries=entries))
     return result
 
 
-def extra_command_lines(group, draft, group_chat, description_limit):
-    commands = {entry.name for entry in group.entries if entry.kind in ("command", "command_group")}
+def command_lines(group, draft, group_chat, description_limit, note):
+    commands = {entry.name: entry for entry in group.entries if entry.kind in ("command", "command_group")}
     overview = any(entry.kind == "plugin" for entry in group.entries)
     deleted = set(draft.get("deleted_commands", ()))
     usage = draft.get("usage_notes", {}).get(group.source)
     manual = set()
     if overview and usage and (group_chat or usage["scope"] == "all"):
         manual = {line.partition(" — ")[0] for line in usage["text"].splitlines()}
+
+    rows = {entry.id: (entry.name, note(entry), "") for entry in commands.values()}
     for row in draft.get("generated_commands", {}).get(group.source, ()):
         text, target = row["text"], row["target"]
-        if text in manual or text in commands or f"configured:{group.source}:{text}" in deleted:
+        key = f"configured:{group.source}:{text}"
+        if text in manual or text in commands or key in deleted:
             continue
+        # Display mapping never replaces the original permission / session checks.
         if (target and target not in commands) or (not target and not overview):
             continue
         if not group_chat and row["scope"] == "group":
             continue
-        note = row["description"][:description_limit]
-        yield f"• {text} — {note}" if note else f"• {text}"
+        rows[key] = (text, row["description"][:description_limit], target)
+
+    layout = {item["id"]: item for item in draft.get("command_layout", {}).get(group.source, ())}
+    aliases = {}
+    roots = []
+    for key in dict.fromkeys([*layout, *rows]):
+        if key not in rows:
+            continue
+        text, detail, target = rows[key]
+        settings = layout.get(key, {})
+        name = settings.get("name", text)
+        parent = settings.get("merge", target)
+        if not parent:
+            roots.append((key, name, detail))
+        elif parent in commands:
+            parent_id = commands[parent].id
+            # Configured aliases follow a registered command when it joins another.
+            if root := layout.get(parent_id, {}).get("merge"):
+                parent_id = commands[root].id
+            aliases.setdefault(parent_id, []).append(name)
+    for key, name, detail in roots:
+        suffix = f" — {detail}" if detail else ""
+        title = name
+        # Leave room for the heading and 240-character note on a 1250-character page.
+        for alias in dict.fromkeys(aliases.get(key, ())):
+            if alias == name:
+                continue
+            if len(title) + len(alias) + 3 > 960:
+                yield f"• {title}{suffix}"
+                title = name
+            title += f" / {alias}"
+        yield f"• {title}{suffix}"
 
 
 def valid_model_timeout(value):
@@ -208,6 +302,7 @@ def read_help(config):
         } if isinstance(labels, dict) else {},
         "usage_notes": usage_notes(raw.get("usage_notes")) or {},
         "generated_commands": generated_commands(raw.get("generated_commands", {})) or {},
+        "command_layout": command_layout(raw.get("command_layout", {})) or {},
         "deleted_commands": deleted_commands(raw.get("deleted_commands", [])) or [],
         "descriptions": {
             key: value for key, text in list(notes.items())[:4096]
@@ -515,13 +610,14 @@ def help_page(groups, draft, match, description_limit=None, *, group_chat=False,
     entries = group.entries
     lines = [text for entry in entries if entry.kind == "plugin" and (text := note(entry))]
     for heading, kinds in HELP_SECTIONS:
-        items = []
-        for entry in entries:
-            if entry.kind in kinds:
-                description = note(entry)
-                items.append(f"• {entry.name} — {description}" if description else f"• {entry.name}")
         if "command" in kinds:
-            items.extend(extra_command_lines(group, draft, group_chat, description_limit))
+            items = list(command_lines(group, draft, group_chat, description_limit, note))
+        else:
+            items = []
+            for entry in entries:
+                if entry.kind in kinds:
+                    description = note(entry)
+                    items.append(f"• {entry.name} — {description}" if description else f"• {entry.name}")
         if items:
             if lines:
                 lines.append("")

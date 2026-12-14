@@ -14,7 +14,7 @@ _COMMAND_FIELDS = {
 }
 _ALIAS_FIELDS = {"command_aliases", "cmd_aliases", "指令别名", "命令别名", "command_alias", "cmd_alias"}
 _PREFIX_FIELDS = ("command_prefixes", "command_prefix", "cmd_prefix", "prefix")
-_NAMED_FIELD = re.compile(r"[a-z]\w{0,48}_(?:commands?|cmds?|triggers?|trigger_(?:words?|keywords?)|command_aliases)$")
+_NAMED_FIELD = re.compile(r"([a-z]\w{0,48})_(?:commands?|cmds?|triggers?|trigger_(?:words?|keywords?)|command_aliases)$")
 _FIELD_LABEL = re.compile(r"(?:自定义(?:命令|指令)|触发(?:词|关键词|命令|指令)|指令别名|命令别名|(?:指令|命令)名称)(?:列表)?$")
 _SKIP_FIELD = re.compile(
     r"(?:^|_)(?:admin|owner|superuser|permission|private|internal|debug|auth|token|secret|key|password|"
@@ -63,26 +63,29 @@ def _live_config(metadata):
     return {}
 
 
-def configured_commands(metadata):
+def configured_commands(metadata, registered=()):
     """Read live values, not schema defaults. Bound traversal and inspect only command fields."""
     config = _live_config(metadata)
     prefixes, entries = {}, {}
     remaining = 2048
 
-    def collect(value, target=""):
-        for word in _values(value, aliases=bool(target)):
+    def collect(value, target="", *, split_aliases=False):
+        for word in _values(value, aliases=split_aliases):
             if len(entries) >= 100:
                 break
             if text := public_trigger(word):
                 if target or text not in entries:
                     entries[text] = target
 
-    def record(row):
+    def record(row, default=""):
         if row.get("enabled") is False or row.get("admin_only") is True:
             return
+        # Match only explicit command names, not arbitrary profile IDs or replies.
+        target = next((row[key] for key in ("target", "command", "cmd", "command_name")
+                       if type(row.get(key)) is str and row[key] in registered), default)
         for field in (*sorted(_COMMAND_FIELDS), "aliases", "alias", "keywords", "keyword"):
             if field in row:
-                collect(row[field])
+                collect(row[field], target, split_aliases=field in ("aliases", "alias"))
 
     def walk(section, schema, depth=0, command_section=False):
         nonlocal remaining
@@ -112,20 +115,22 @@ def configured_commands(metadata):
                 prefixes.setdefault(key, tuple(usable)[:20])
                 continue
             aliases = key in _ALIAS_FIELDS or (key in ("aliases", "alias") and (command_section or not depth))
-            explicit = key in _COMMAND_FIELDS or aliases or _NAMED_FIELD.fullmatch(key) or (
+            named = _NAMED_FIELD.fullmatch(key) if key not in _COMMAND_FIELDS and not aliases else None
+            target_name = named[1] if named and named[1] in registered else ""
+            explicit = key in _COMMAND_FIELDS or aliases or named or (
                 _FIELD_LABEL.search(label) and "前缀" not in label
             )
             if isinstance(value, Mapping):
                 if aliases or label.endswith(("命令别名", "指令别名")):
                     for target, raw in islice(value.items(), 100):
                         if public_trigger(target):
-                            collect(raw, target)
+                            collect(raw, target, split_aliases=True)
                 elif key in ("commands", "custom_commands", "自定义指令", "自定义命令") and not field.get("items"):
                     for name, raw in islice(value.items(), 64):
                         if not public_trigger(name):
                             continue
                         if isinstance(raw, Mapping):
-                            record(raw)
+                            record(raw, name if name in registered else "")
                         elif type(raw) is str:
                             # Trigger-to-reply maps: never copy reply bodies.
                             collect(name)
@@ -136,9 +141,9 @@ def configured_commands(metadata):
             elif explicit:
                 for raw in value[:64] if isinstance(value, list) else (value,):
                     if isinstance(raw, Mapping):
-                        record(raw)
+                        record(raw, target_name)
                     else:
-                        collect(raw)
+                        collect(raw, target_name)
             elif isinstance(value, list) and field.get("type") == "template_list":
                 templates = field.get("templates")
                 for row in value[:64]:

@@ -11,7 +11,7 @@ from .dashboard import DashboardError, revision
 from .help_candidates import command_candidates, configured_commands
 from .help_pages import (
     FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, MODEL_TIMEOUT_RANGE, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
-    deleted_commands, generated_commands, group_name, help_note, read_help, short_name, trigger_words,
+    command_layout, deleted_commands, generated_commands, group_name, help_note, read_help, short_name, trigger_words,
     usage_notes, valid_model_timeout,
 )
 from .sanitizer import reviewed_text
@@ -170,6 +170,7 @@ class HelpDashboard:
             f"configured:{source}:{row['text']}"
             for source, rows in draft["generated_commands"].items() for row in rows
         )
+        draft["command_layout"] = command_layout(draft["command_layout"], commands, prune=True)
         draft["deleted_commands"] = [key for key in draft["deleted_commands"] if key in commands]
         limit = self.plugin.settings.max_description_chars
         return {
@@ -360,7 +361,7 @@ class HelpDashboard:
             prefixes, configured = {}, []
             if first and registered is not None and source != PLUGIN_NAME:
                 try:
-                    prefixes, configured = configured_commands(plugin.metadata)
+                    prefixes, configured = configured_commands(plugin.metadata, registered.get(module, {}))
                 except Exception:
                     self.plugin._debug("help command settings")
                 else:
@@ -424,9 +425,10 @@ class HelpDashboard:
                     target = item.get("target", "")
                     if (item["match"] != "配置前缀示例" and (include_overview or target)
                             and key not in added and len(added) < 100):
-                        # Alias visibility follows its registered command in each session.
+                        # A config-only trigger may be group-only even when mapped to a public command.
+                        live_alias = target and item["text"] in registered.get(module, {}).get(target, ())
                         generated[source].append({
-                            "text": item["text"], "scope": "all" if target else item["scope"],
+                            "text": item["text"], "scope": "all" if live_alias else item["scope"],
                             "target": target, "description": help_note(item.get("description", "")),
                         })
                         added.add(key)
@@ -463,7 +465,7 @@ class HelpDashboard:
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
         optional = {"labels", "usage_notes", "model_timeout_seconds", "image_output", "require_wake_prefix",
-                    "generated_commands", "deleted_commands"}
+                    "generated_commands", "deleted_commands", "command_layout"}
         if not required <= draft.keys() <= required | optional:
             raise DashboardError("帮助草稿格式无效。")
 
@@ -542,6 +544,10 @@ class HelpDashboard:
                 if (target and f"command:{source}:{target}" not in allowed) or (not target and source not in usage_sources):
                     raise DashboardError("生成指令的来源或关联命令未公开，请重新生成。")
                 allowed.add(f"configured:{source}:{row['text']}")
+        layout = command_layout(draft.get("command_layout", data["draft"]["command_layout"]), allowed,
+                                prune="command_layout" not in draft)
+        if layout is None:
+            raise DashboardError("请检查指令显示名和合并关系。显示名最多 48 字，只能并入同一插件的公开主指令。")
         if set(removed) - allowed:
             raise DashboardError("删除记录包含过期或非指令条目，请重新读取。")
 
@@ -557,7 +563,7 @@ class HelpDashboard:
                 "published": True, "title": title, "provider_id": provider_id, "model_timeout_seconds": timeout,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
                 "descriptions": notes, "labels": names, "usage_notes": usage, "image_output": image_output,
-                "generated_commands": additions, "deleted_commands": removed,
+                "generated_commands": additions, "deleted_commands": removed, "command_layout": layout,
             }})
         except Exception as exc:
             for key, value in previous.items():

@@ -3,7 +3,7 @@
   <h1>Bot 能力认知</h1>
   <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
   <p>
-    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.12.1-blue.svg" alt="Version v1.12.1" /></a>
+    <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.13.0-blue.svg" alt="Version v1.13.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%3E%3D4.29.0-orange.svg" alt="AstrBot 4.29.0+" /></a>
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+" /></a>
@@ -86,6 +86,8 @@
 
 - 支持常见的 `commands`、`custom_commands`、`trigger_words`、`trigger_keywords`、`*_command`、`command_aliases` 等字段、部分嵌套配置及模板列表，以及运行时注册的别名。按实际加载值读取，不把配置默认值当作用户输入。每插件最多加入 100 条，动态计算的路由或特殊字段可手动补充。
 - 读取配置只用于本地整理帮助，不把整份配置或识别到的自定义词传给生成模型。仅在确认适合公开后发布。更改来源插件配置后，先确保来源插件已加载新设置，再重新生成。
+- **编辑和排序**：在「编辑帮助」直接修改指令显示名和说明，清空显示名可恢复原名。用「上移」「下移」调整主指令或同一主指令下别名的顺序。保存并发布后，重新生成仍保留相同原始指令的显示名、顺序和合并选择。
+- **合并和拆分**：识别到明确映射的配置别名会自动并入原命令。未映射的触发词也能手动选择同插件的主指令。例如在 `mc` 旁选择「并入 motd」，帮助显示为「motd / mc — 查询默认服务器」。合并时沿用主指令说明，选择「独立显示」可恢复单独的说明。编辑展示不会重命名实际指令，也不会扩大别名的可见范围。
 - **删除和恢复**：点击指令旁的「删除」，可从帮助中移除注册命令、命令组、配置指令或别名。删除主命令也隐藏其关联别名；在「已从帮助删除」里可以恢复。保存后重新生成仍保留同一条目的删除选择。补充用法可逐条删除或直接编辑。上述操作只影响帮助，不会停用来源插件的命令，也不修改能力查询工具的公开规则。
 
 **多前缀示例**：对于 TRPG 骰子一类通过消息监听器分发命令的插件，会将 `command_prefixes` 等字段与 README 示例、随包默认帮助的公开用法结合。比如配置了 `.` 和 `骰子`，可在候选行选择 `.r` 或 `骰子 r`，也可选择 `.ra侦查50`、`.pc list` 等写法。前缀留空时不套用文档中的默认前缀。每个插件最多展示 60 条候选，可选入 20 条补充用法。候选只用于管理员审阅，加入用法后仍须保存并发布；修改来源插件配置后，请重新生成并核对已加入的用法。

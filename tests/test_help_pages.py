@@ -735,6 +735,119 @@ class Plugin:
         self.assertNotIn("查本周", (await anext(self.plugin.send_public_help(event))).text)
 
     @run_without_io
+    async def test_command_layout_merges_config_aliases_and_keeps_original_ids(self):
+        source = self.course.name
+        self.handlers.extend([
+            handler(self.course, CommandFilter("motd"), desc="查询默认服务器"),
+            handler(self.course, CommandFilter("motdb"), desc="基岩版查询"),
+        ])
+        self.course.config = {
+            "motd_trigger_words": ["mc"],
+            "custom_commands": [{"command": "motd", "aliases": ["查服"]}, "查游戏"],
+        }
+        snap = await self.snapshot()
+        self.main.request.payload = {
+            "revision": snap["revision"], "provider_id": "", "strategy": "local",
+            "offset": 0, "source": source,
+        }
+        _, result = await self.plugin.generate_help()
+        additions = result["generated_commands"]
+        self.assertEqual({row["text"]: row["target"] for row in additions[source]},
+                         {"mc": "motd", "查服": "motd", "查游戏": ""})
+        main = f"command:{source}:motd"
+        custom = f"configured:{source}:查游戏"
+        layout = {source: [
+            {"id": main, "name": "服务器"},
+            {"id": custom, "name": "游戏查询", "merge": "motd"},
+            {"id": f"configured:{source}:mc"},
+            {"id": f"command:{source}:motdb", "merge": "motd"},
+            {"id": f"configured:{source}:查服", "merge": ""},
+        ]}
+        code, saved = await self.publish(snap, generated_commands=additions, command_layout=layout,
+                                         descriptions={main: "查询默认服务器"})
+        self.assertEqual(code, 200)
+        self.plugin._apply_config()
+        self.assertEqual((await self.snapshot())["draft"]["command_layout"], layout)
+        groups = await self.plugin.catalog.help_groups(Event(group=True))
+        match = help_pages.HelpMatch("help", "大学课表", "虚断帮助")
+        for image in (False, True):
+            page = help_pages.help_page(groups, self.plugin._help, match, group_chat=True, image_mode=image)
+            self.assertIn("• 服务器 / 游戏查询 / mc / motdb — 查询默认服务器", page.body)
+            self.assertNotIn("• mc", page.body)
+            self.assertLess(page.body.index("• 服务器"), page.body.index("• 查服"))
+            self.assertLess(page.body.index("• 查服"), page.body.index("• 本周课表"))
+        # Saving from an older client preserves the ordering and the original IDs.
+        _, saved = await self.publish(saved, deleted_commands=[main])
+        self.assertEqual(saved["draft"]["command_layout"], layout)
+        text = help_pages.help_page(groups, self.plugin._help, match).body
+        for word in ("服务器", "查服", "游戏查询", "motdb", "mc"):
+            self.assertNotIn(word, text)
+        _, restored = await self.publish(saved, deleted_commands=[])
+        self.assertEqual(restored["draft"]["generated_commands"], additions)
+        self.assertIn("服务器 / 游戏查询 / mc / motdb", help_pages.help_page(groups, self.plugin._help, match).body)
+        self.assertEqual(self.handlers[-2].event_filters[0].command_name, "motd")
+
+    @run_without_io
+    async def test_display_mapping_cannot_bypass_scope_or_original_command(self):
+        source = self.course.name
+        self.handlers.append(handler(self.course, CommandFilter("另一课表")))
+        additions = {source: [
+            {"text": "本群", "scope": "group", "target": ""},
+            {"text": "映射", "scope": "all", "target": "另一课表"},
+        ]}
+        layout = {source: [{"id": f"configured:{source}:{row['text']}", "merge": "本周课表"}
+                           for row in additions[source]]}
+        code, _ = await self.publish(await self.snapshot(), generated_commands=additions, command_layout=layout)
+        self.assertEqual(code, 200)
+        groups = await self.plugin.catalog.help_groups(Event(group=True))
+        match = help_pages.HelpMatch("help", "大学课表", "虚断帮助")
+        self.assertIn("本周课表 / 本群 / 映射", help_pages.help_page(groups, self.plugin._help, match, group_chat=True).body)
+        private = help_pages.help_page(groups, self.plugin._help, match).body
+        self.assertNotIn("本群", private)
+        self.assertIn("本周课表 / 映射", private)
+        self.handlers[-1].enabled = False
+        groups = await self.plugin.catalog.help_groups(Event(group=True))
+        self.assertNotIn("映射", help_pages.help_page(groups, self.plugin._help, match, group_chat=True).body)
+        self.assertEqual((await self.snapshot())["draft"]["command_layout"][source], layout[source][:1])
+
+    @run_without_io
+    async def test_many_merged_aliases_are_not_truncated_by_pagination(self):
+        source = self.course.name
+        words = [f"自定义查询命令第{i:03}个" for i in range(100)]
+        rows = [{"text": word, "scope": "all", "target": "本周课表"} for word in words]
+        code, _ = await self.publish(await self.snapshot(), generated_commands={source: rows})
+        self.assertEqual(code, 200)
+        groups = await self.plugin.catalog.help_groups(Event(group=True))
+        for image in (False, True):
+            def page(n):
+                match = help_pages.HelpMatch("help", f"大学课表 {n}", "虚断帮助")
+                return help_pages.help_page(groups, self.plugin._help, match, image_mode=image)
+            body = "\n".join(page(n).body for n in range(1, page(1).pages + 1))
+            self.assertTrue(all(body.count(word) == 1 for word in words))
+            self.assertIn("查询此周的课程安排", body)
+
+    @run_without_io
+    async def test_reject_invalid_command_layout(self):
+        self.handlers.append(handler(self.course, CommandFilter("另一课表")))
+        snap = await self.snapshot()
+        source = self.course.name
+        key = f"command:{source}:本周课表"
+        for rows in (
+            [{"id": key, "merge": "本周课表"}],
+            [{"id": key, "merge": "维护课表"}],
+            [{"id": key, "merge": "另一课表"}, {"id": f"command:{source}:另一课表", "merge": "本周课表"}],
+            [{"id": key, "name": "https://example.com"}],
+            [{"id": key, "name": "a" * 49}],
+            [{"id": key}, {"id": key}],
+            [{"id": f"command:{self.other.name}:私有命令"}],
+            [{"id": f"configured:{source}:过期"}],
+            [{"id": f"plugin:{source}"}],
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual((await self.publish(snap, command_layout={source: rows}))[0], 400)
+        self.assertEqual(self.config.writes, 0)
+
+    @run_without_io
     async def test_delete_restore_registered_and_generated_commands_survives_reload(self):
         self.course.config = {"custom_commands": ["看课表", "查日程"], "command_aliases": {"本周课表": "本周别名"}}
         snap = await self.snapshot()

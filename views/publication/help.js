@@ -1,7 +1,8 @@
-import {createModelPicker} from "./model-picker.js?v=1.12.1";
+import {buildCommandView, commandId, commandKinds, displayCommand, previewCommand} from "./command-layout.js?v=1.13.0";
+import {createModelPicker} from "./model-picker.js?v=1.13.0";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.12.1";
+const EDITOR_VERSION = "v1.13.0";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -42,29 +43,20 @@ let usageDraft = Object.create(null);
 let dirty = false;
 let busy = false;
 
-const commandKinds = new Set(["command", "command_group"]);
 let configured = Object.create(null);
 let deleted = new Set();
+let layout = Object.create(null);
 
-function commandId(source, text) {
-  return "configured:" + source + ":" + text;
-}
-
-function commandRows(group) {
-  return (configured[group.source] || []).map(row => ({
-    id: commandId(group.source, row.text), kind: "command", name: row.text,
-    description: row.description, row,
-  }));
-}
-
-function parentDeleted(group, entry) {
-  return entry.row?.target && deleted.has("command:" + group.source + ":" + entry.row.target);
+function commandView(group, preview = false) {
+  return buildCommandView(group, {
+    rows: configured[group.source], saved: layout[group.source], deleted,
+    usage: preview ? usageDraft[group.source]?.text || "" : undefined,
+  });
 }
 
 function visibleEntries(group) {
-  const manual = new Set((usageDraft[group.source]?.text || "").split("\n").map(line => line.trim().split(" — ", 1)[0]));
-  const extra = commandRows(group).filter(entry => !manual.has(entry.name) && !parentDeleted(group, entry));
-  return [...group.entries, ...extra].filter(entry => !deleted.has(entry.id));
+  const other = group.entries.filter(entry => !commandKinds.has(entry.kind));
+  return [...other, ...commandView(group, true).roots.map(previewCommand)];
 }
 
 function refreshCommands(source, rows) {
@@ -74,6 +66,9 @@ function refreshCommands(source, rows) {
     return prior?.target === row.target && prior?.description ? {...row, description: prior.description} : {...row};
   });
   const live = new Set(rows.map(row => row.text));
+  if (layout[source]) {
+    layout[source] = layout[source].filter(item => !item.id.startsWith("configured:") || live.has(item.id.split(":")[2]));
+  }
   for (const name of previous.keys()) {
     if (!live.has(name)) deleted.delete(commandId(source, name));
   }
@@ -118,7 +113,7 @@ function renderGroupOptions() {
   const options = data.groups.map((group, index) => {
     const name = groupName(group);
     const count = candidatesFor(group.source).length;
-    const auto = commandRows(group).filter(entry => !deleted.has(entry.id) && !parentDeleted(group, entry)).length;
+    const auto = commandView(group).roots.flatMap(entry => [entry, ...entry.aliases]).filter(entry => entry.row).length;
     const counts = [auto && auto + " 条配置/别名", count && count + " 个候选"].filter(Boolean);
     return option(String(index), counts.length ? name + "（" + counts.join("，") + "）" : name);
   });
@@ -133,7 +128,8 @@ function triggerWords(field) {
 }
 
 function renderPreview() {
-  const groups = data.groups.filter(group => group.entries.some(entry => !deleted.has(entry.id)));
+  const groups = data.groups.filter(group => group.entries.some(entry => !commandKinds.has(entry.kind))
+    || commandView(group, true).roots.length);
   const listWords = triggerWords(listTrigger);
   const helpWords = triggerWords(pageTrigger);
   const prefix = requirePrefix.checked ? "/" : "";
@@ -261,51 +257,159 @@ function renderEditor() {
   const entries = get("help-draft-entries");
   const content = document.createDocumentFragment();
   const removed = [];
-  const configuredRows = group ? commandRows(group) : [];
-  const all = [...configuredRows, ...(group?.entries || [])];
-  for (const entry of all) {
-    const name = entry.row ? (entry.row.target ? "别名" : "配置触发词") + " · " + entry.name
-      : entry.kind === "plugin" ? "简介"
-      : commandKinds.has(entry.kind) ? entry.name : labelFor(entry) + " · " + entry.name;
-    if (deleted.has(entry.id)) {
-      const undo = actionButton("恢复 " + name, () => toggleCommand(group, entry, false));
-      removed.push(undo);
-      continue;
+  if (group) {
+    const view = commandView(group);
+    for (const entry of view.all) {
+      if (!deleted.has(entry.id)) continue;
+      const name = entry.row ? (entry.row.target ? "别名" : "配置触发词") + " · " + entry.name : entry.name;
+      removed.push(actionButton("恢复 " + name, () => toggleCommand(group, entry, false)));
     }
-    if (parentDeleted(group, entry)) continue;
-    const card = document.createElement("div");
-    card.className = "help-entry";
-    const header = document.createElement("div");
-    header.className = "command-heading";
-    const heading = document.createElement("span");
-    heading.textContent = name + (entry.row?.scope === "group" ? "（仅群聊）" : "");
-    header.append(heading);
-    if (commandKinds.has(entry.kind)) {
-      const remove = actionButton("删除", () => toggleCommand(group, entry, true));
-      remove.setAttribute("aria-label", "删除 " + entry.name);
-      header.append(remove);
+    const targets = view.roots.filter(entry => !entry.row);
+    const parents = new Set(view.all.filter(entry => !entry.row && entry.merge).map(entry => entry.merge));
+    for (const entry of view.roots) {
+      content.append(commandCard(group, view.all, entry, view.roots, targets, parents));
+      for (const alias of entry.aliases) {
+        content.append(commandCard(group, view.all, alias, entry.aliases, targets, parents));
+      }
     }
-    const input = document.createElement("textarea");
-    input.className = "help-note";
-    input.setAttribute("aria-label", name + "的说明");
-    input.rows = 2;
-    input.maxLength = 240;
-    input.value = entry.row ? entry.row.description : notes[entry.id] || "";
-    input.placeholder = entry.row ? "可填写用法说明" : entry.description;
-    input.disabled = busy;
-    input.addEventListener("input", () => {
-      if (entry.row) entry.row.description = input.value;
-      else notes[entry.id] = input.value;
-      dirty = true;
-      renderPreview();
-    });
-    card.append(header, input);
-    content.append(card);
+    for (const entry of group.entries) {
+      if (commandKinds.has(entry.kind)) continue;
+      const card = document.createElement("div");
+      card.className = "help-entry";
+      const name = entry.kind === "plugin" ? "简介" : labelFor(entry) + " · " + entry.name;
+      card.append(name, noteField(entry, name));
+      content.append(card);
+    }
   }
   entries.replaceChildren(content);
   get("help-removed").hidden = !removed.length;
   get("help-removed-title").textContent = "已从帮助删除（" + removed.length + "）";
   get("help-removed-list").replaceChildren(...removed);
+}
+
+function previewEdit() {
+  dirty = true;
+  previewSelect.value = draftSelect.value;
+  renderPreview();
+}
+
+function noteField(entry, name) {
+  const input = document.createElement("textarea");
+  input.className = "help-note";
+  input.setAttribute("aria-label", name + "的说明");
+  input.rows = 2;
+  input.maxLength = 240;
+  input.value = entry.row ? entry.row.description : notes[entry.id] || "";
+  input.placeholder = entry.row ? "可填写用法说明" : entry.description;
+  input.disabled = busy;
+  input.addEventListener("input", () => {
+    if (entry.row) entry.row.description = input.value;
+    else notes[entry.id] = input.value;
+    previewEdit();
+  });
+  return input;
+}
+
+function commandCard(group, all, entry, siblings, targets, parents) {
+  const card = document.createElement("div");
+  card.className = entry.merge ? "help-entry merged-command" : "help-entry";
+  card.dataset.command = entry.id;
+  const header = document.createElement("div");
+  header.className = "command-heading";
+  const heading = document.createElement("span");
+  const kind = entry.row ? (entry.row.target ? "别名" : "配置触发词") : labelFor(entry);
+  heading.textContent = kind + " · " + entry.name + (entry.row?.scope === "group" ? "（仅群聊）" : "");
+  header.append(heading);
+
+  function save(rebuild, action) {
+    layout[group.source] = all.map(item => item.settings);
+    previewEdit();
+    if (!rebuild) return;
+    renderEditor();
+    const moved = get("help-draft-entries").querySelector('[data-command="' + CSS.escape(entry.id) + '"]');
+    const control = moved?.querySelector(action ? '[data-move="' + action + '"]:enabled' : "select");
+    (control || moved?.querySelector("button:enabled"))?.focus({preventScroll: true});
+    moved?.scrollIntoView({block: "nearest"});
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "command-buttons";
+  const position = siblings.indexOf(entry);
+  for (const [label, delta] of [["上移", -1], ["下移", 1]]) {
+    const neighbor = siblings[position + delta];
+    const button = actionButton(label, () => {
+      const a = all.indexOf(entry), b = all.indexOf(neighbor);
+      [all[a], all[b]] = [all[b], all[a]];
+      save(true, label);
+    });
+    button.dataset.move = label;
+    button.setAttribute("aria-label", label + " " + entry.name);
+    if (!neighbor) {
+      button.dataset.locked = "true";
+      button.disabled = true;
+    }
+    actions.append(button);
+  }
+  const remove = actionButton("删除", () => toggleCommand(group, entry, true));
+  remove.className = "delete-action";
+  remove.setAttribute("aria-label", "删除 " + entry.name);
+  actions.append(remove);
+  header.append(actions);
+  const fields = document.createElement("div");
+  fields.className = "command-fields";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.setAttribute("aria-label", entry.name + "的指令显示名");
+  input.maxLength = Math.max(48, entry.name.length);
+  input.value = displayCommand(entry);
+  input.placeholder = entry.name;
+  input.disabled = busy;
+  input.addEventListener("input", () => {
+    const value = input.value.trim().replace(/\s+/gu, " ");
+    if (value && value !== entry.name) entry.settings.name = value;
+    else delete entry.settings.name;
+    save(false);
+  });
+  input.addEventListener("change", () => {
+    input.value = displayCommand(entry);
+    if (entry.row) return;
+    for (const choice of get("help-draft-entries").querySelectorAll("option")) {
+      if (choice.value === entry.name) choice.textContent = "并入 " + displayCommand(entry);
+    }
+  });
+  fields.append(input);
+  const hasChoice = targets.length > (entry.row || entry.merge ? 0 : 1);
+  if ((hasChoice || entry.merge) && (entry.row || !parents.has(entry.name))) {
+    const picker = document.createElement("select");
+    picker.setAttribute("aria-label", entry.name + "的合并目标");
+    function populate(expanded) {
+      const options = [option("", "独立显示")];
+      let selected = false;
+      for (const target of targets) {
+        if (target === entry || (!expanded && target.name !== entry.merge)) continue;
+        options.push(option(target.name, "并入 " + displayCommand(target)));
+        if (target.name === entry.merge) selected = true;
+      }
+      if (entry.merge && !selected) options.push(option(entry.merge, "跟随 " + entry.merge));
+      picker.replaceChildren(...options);
+      picker.value = entry.merge;
+    }
+    // A large dice plugin should not need one DOM option per pair of commands.
+    populate(targets.length <= 60);
+    if (targets.length > 60) {
+      picker.addEventListener("focus", () => populate(true));
+      picker.addEventListener("blur", () => populate(false));
+    }
+    picker.disabled = busy;
+    picker.addEventListener("change", () => {
+      entry.settings.merge = picker.value;
+      save(true);
+    });
+    fields.append(picker);
+  }
+  card.append(header, fields);
+  if (!entry.merge) card.append(noteField(entry, entry.name));
+  return card;
 }
 
 function actionButton(label, callback) {
@@ -358,7 +462,9 @@ function setBusy(active) {
     field.disabled = active;
   }
   displayName.disabled = active || !data?.groups.length;
-  for (const input of form.querySelectorAll("textarea, .help-content button, #help-listener-list select")) input.disabled = active;
+  for (const input of form.querySelectorAll("textarea, .help-content button, .help-content select, #help-draft-entries input")) {
+    input.disabled = active || input.dataset.locked === "true";
+  }
   provider.setDisabled(active);
   generate.disabled = active || !provider.available || !data?.groups.length;
   generateLocal.disabled = active || !data?.groups.length;
@@ -398,6 +504,13 @@ function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {
       .map(row => ({...row}));
     for (const row of configured[source]) ids.add(commandId(source, row.text));
   }
+  const previousLayout = keepEdits ? layout : saved.command_layout || {};
+  layout = Object.create(null);
+  for (const [source, rows] of Object.entries(previousLayout)) {
+    if (!sources.has(source)) continue;
+    layout[source] = rows.filter(item => ids.has(item.id)).map(item =>
+      item.merge && !ids.has("command:" + source + ":" + item.merge) ? {...item, merge: ""} : {...item});
+  }
   deleted = new Set([...(keepEdits ? deleted : saved.deleted_commands || [])].filter(id => ids.has(id)));
   notes = refreshFields(saved.descriptions, ids, keepEdits ? notes : null, previousDraft?.descriptions);
   names = refreshFields(saved.labels, sources, keepEdits ? names : null, previousDraft?.labels);
@@ -419,7 +532,7 @@ function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {
   const previousIndex = data.groups.findIndex(group => group.source === previousSource);
   if (previousIndex >= 0) draftSelect.value = String(previousIndex);
   else draftSelect.selectedIndex = 0;
-  const previewIndex = keepEdits ? data.groups.findIndex(group => group.source === previewSource) : -1;
+  const previewIndex = keepCandidates ? data.groups.findIndex(group => group.source === previewSource) : -1;
   previewSelect.value = previewIndex >= 0 ? String(previewIndex) : "list";
   form.hidden = false;
   get("help-retry").hidden = true;
@@ -612,7 +725,7 @@ form.addEventListener("submit", async event => {
       draft: {
         title: title.value, provider_id: provider.value, model_timeout_seconds: Number(modelTimeout.value),
         generated_commands: Object.fromEntries(Object.entries(configured).filter(([, rows]) => rows.length)),
-        deleted_commands: [...deleted],
+        deleted_commands: [...deleted], command_layout: layout,
         require_wake_prefix: requirePrefix.checked,
         list_triggers: triggerWords(listTrigger), image_output: imageOutput.checked,
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,
