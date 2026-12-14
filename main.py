@@ -32,7 +32,12 @@ class HelpTriggerFilter(filter.CustomFilter):
         return event_trigger(event, plugin._help, cfg) is not None
 
 
-@register(PLUGIN_NAME, "shangzhimingge", "按需查询当前会话的 Bot 能力。", VERSION)
+@register(
+    PLUGIN_NAME,
+    "shangzhimingge",
+    "一键生成插件功能列表和指令帮助，按需查询当前会话可用的插件、工具、命令和手动添加的后台能力。",
+    VERSION,
+)
 class CapabilityAwareness(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)

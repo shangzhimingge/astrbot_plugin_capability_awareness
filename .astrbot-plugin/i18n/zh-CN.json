@@ -2,7 +2,7 @@
   "views": {
     "publication": {
       "title": "能力公开管理",
-      "description": "查看已安装插件并勾选允许公开的能力。"
+      "description": "选择允许公开的能力，一键生成插件功能列表和指令帮助。"
     }
   }
 }

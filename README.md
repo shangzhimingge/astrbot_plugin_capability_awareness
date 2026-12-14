@@ -1,7 +1,7 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/shangzhimingge/astrbot_plugin_capability_awareness/38fafe45a477186d76edc3b03026c196468a369a/logo.png" width="156" alt="Bot 能力认知 Logo，头戴金色光环、抱着能力手册的青发 Q 版小助手" />
   <h1>Bot 能力认知</h1>
-  <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。</strong></p>
+  <p><strong>一键生成插件功能列表和指令帮助，让 AstrBot 根据当前会话的可用能力回答「你会什么？」</strong></p>
   <p>
     <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.15.0-blue.svg" alt="Version v1.15.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>
@@ -26,6 +26,7 @@
 | 场景 | 插件能做什么 |
 | --- | --- |
 | 用户问「能画图吗」「能查本周课表吗」 | 模型按需查询当前会话的能力目录，确认状态和实际入口后再回答。 |
+| 管理员要制作功能菜单 | 一键生成插件功能列表和指令帮助，编辑说明、合并别名、拖拽排序后，可按文字或图片形式发布。 |
 | 管理员要整理公开目录 | 在 WebUI 按插件控制简介、工具和命令的公开范围，也可手动补充后台能力。 |
 | 用户想看完整菜单或某个指令的用法 | 在聊天中发送功能列表或指令帮助的触发词，查看已经审阅发布的内容。 |
 | 插件未启用、权限不足或入口无法核实 | 目录按当前会话的可见性和权限返回结果，交由原插件的入口处理实际调用。 |

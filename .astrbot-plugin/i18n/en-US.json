@@ -2,7 +2,7 @@
   "views": {
     "publication": {
       "title": "Capability visibility",
-      "description": "Review installed plugins and choose which capabilities to publish."
+      "description": "Choose which capabilities to publish, then generate a plugin feature list and command help in one click."
     }
   }
 }
