@@ -1181,6 +1181,74 @@ class Plugin:
         self.assertIn("功能列表（2/", help_pages.help_reply(groups, draft, match))
 
     @run_without_io
+    async def test_group_order_controls_published_lists_numbers_and_legacy_saves(self):
+        weather = star("astrbot_plugin_weather")
+        weather.display_name = "城市天气"
+        self.context.stars.append(weather)
+        self.handlers.append(handler(weather, CommandFilter("查天气")))
+        self.config["public_entries"].append(f"command:{weather.name}:*")
+        self.plugin._apply_config()
+        snap = await self.snapshot()
+        order = [weather.name, self.course.name, self.own.name]
+        code, saved = await self.publish(snap, group_order=order, image_output=False)
+        self.assertEqual(code, 200)
+        self.assertNotEqual(snap["draft_revision"], saved["draft_revision"])
+        self.plugin._apply_config()
+        self.assertEqual((await self.snapshot())["draft"]["group_order"], order)
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        self.assertIn("1. 城市天气\n2. 大学课表", (await anext(self.plugin.send_public_help(event))).text)
+        event.message_str = "虚断帮助 1"
+        self.assertIn("查天气", (await anext(self.plugin.send_public_help(event))).text)
+        event.message_str = "虚断帮助 大学课表"
+        self.assertIn("翻页：虚断帮助 2 ", (await anext(self.plugin.send_public_help(event))).text)
+
+        # Old clients preserve the order. An absent group occupies no number.
+        code, saved = await self.publish(saved, labels={weather.name: "天气预报"})
+        self.assertEqual(saved["draft"]["group_order"], order)
+        groups = await self.plugin.catalog.help_groups(event)
+        menu = help_pages.HelpMatch("list", "", "虚断菜单")
+        first = help_pages.HelpMatch("help", "1", "虚断帮助")
+        for image in (False, True):
+            page = help_pages.help_page(groups, self.plugin._help, menu, image_mode=image)
+            self.assertIn("1. 天气预报\n2. 大学课表", page.body)
+            restricted = [group for group in groups if group.source != weather.name]
+            page = help_pages.help_page(restricted, self.plugin._help, first, image_mode=image)
+            self.assertIn("大学课表", page.heading)
+            self.assertIn("本周课表", page.body)
+        code, saved = await self.publish(saved, deleted_commands=[f"command:{weather.name}:查天气"])
+        self.assertEqual(code, 200)
+        event.message_str = "虚断帮助 1"
+        self.assertIn("本周课表", (await anext(self.plugin.send_public_help(event))).text)
+        self.assertEqual(saved["draft"]["group_order"], order)
+        self.handlers[-1].enabled = False
+        self.assertEqual((await self.snapshot())["draft"]["group_order"], order[1:])
+
+    @run_without_io
+    async def test_invalid_group_order_is_rejected_without_saving(self):
+        snap = await self.snapshot()
+        for order in (None, {}, "abc", [1], [[]], [self.course.name] * 2, [self.other.name]):
+            with self.subTest(order=order):
+                self.assertEqual((await self.publish(snap, group_order=order))[0], 400)
+        self.assertEqual(self.config.writes, 0)
+
+    def test_group_order_across_pages_and_new_sources(self):
+        groups = [help_pages.HelpGroup(f"course{i}", f"大学课表测试条目{i}", []) for i in range(150)]
+        original = list(groups)
+        draft = help_pages.read_help({"help_pages": {"group_order": ["course149", "course50"]}})
+        for image in (False, True):
+            def menu(n):
+                match = help_pages.HelpMatch("list", str(n), "功能列表")
+                return help_pages.help_page(groups, draft, match, image_mode=image)
+            self.assertGreater(menu(1).pages, 1)
+            body = "\n".join(menu(n).body for n in range(1, menu(1).pages + 1))
+            self.assertTrue(body.startswith("1. 大学课表测试条目149\n2. 大学课表测试条目50\n3. 大学课表测试条目0\n"))
+            self.assertIn("150. 大学课表测试条目148", body)
+            match = help_pages.HelpMatch("help", "150", "功能帮助")
+            self.assertIn("大学课表测试条目148", help_pages.help_page(groups, draft, match, image_mode=image).heading)
+        self.assertEqual(groups, original)
+
+    @run_without_io
     async def test_short_function_names_are_used_in_lists_and_help(self):
         self.course.display_name = self.course.name
         snap = await self.snapshot()

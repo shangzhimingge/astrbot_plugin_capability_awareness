@@ -1,9 +1,9 @@
-import {cancelCommandDrag, startCommandDrag} from "./command-drag.js?v=1.14.0";
-import {buildCommandView, commandId, commandKinds, displayCommand, moveCommand, previewCommand} from "./command-layout.js?v=1.14.0";
-import {createModelPicker} from "./model-picker.js?v=1.14.0";
+import {cancelCommandDrag, startCommandDrag} from "./command-drag.js?v=1.15.0";
+import {buildCommandView, commandId, commandKinds, displayCommand, moveItem, orderedGroups, previewCommand} from "./command-layout.js?v=1.15.0";
+import {createModelPicker} from "./model-picker.js?v=1.15.0";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.14.0";
+const EDITOR_VERSION = "v1.15.0";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -18,6 +18,8 @@ const requirePrefix = get("help-require-prefix");
 const imageOutput = get("help-image-output");
 const listTrigger = get("help-list-trigger");
 const pageTrigger = get("help-page-trigger");
+const groupPanel = get("help-group-order");
+const groupRows = get("help-group-rows");
 const previewSelect = get("help-preview-selection");
 const draftSelect = get("help-draft-selection");
 const displayName = get("help-display-name");
@@ -47,6 +49,7 @@ let busy = false;
 let configured = Object.create(null);
 let deleted = new Set();
 let layout = Object.create(null);
+let groupOrder = [];
 
 function commandView(group, preview = false) {
   return buildCommandView(group, {
@@ -108,29 +111,70 @@ function groupName(group) {
   return name.trim() || group.display_name;
 }
 
+function visibleGroup(group) {
+  return group.entries.some(entry => !commandKinds.has(entry.kind)) || commandView(group, true).roots.length > 0;
+}
+
 function renderGroupOptions() {
   const edit = draftSelect.value;
   const preview = previewSelect.value;
-  const options = data.groups.map((group, index) => {
-    const name = groupName(group);
+  const all = orderedGroups(data.groups, groupOrder);
+  const visible = all.filter(visibleGroup);
+  const indices = new Map(data.groups.map((group, index) => [group, String(index)]));
+  const numbers = new Map(visible.map((group, index) => [group, index + 1]));
+  const options = all.map(group => {
+    const prefix = numbers.has(group) ? numbers.get(group) + ". " : "（已隐藏）";
+    const name = prefix + groupName(group);
     const count = candidatesFor(group.source).length;
     const auto = commandView(group).roots.flatMap(entry => [entry, ...entry.aliases]).filter(entry => entry.row).length;
     const counts = [auto && auto + " 条配置/别名", count && count + " 个候选"].filter(Boolean);
-    return option(String(index), counts.length ? name + "（" + counts.join("，") + "）" : name);
+    return option(indices.get(group), counts.length ? name + "（" + counts.join("，") + "）" : name);
   });
   draftSelect.replaceChildren(...options);
   previewSelect.replaceChildren(option("list", "功能总表"), ...options.map(node => node.cloneNode(true)));
   if (edit !== "" && data.groups[Number(edit)]) draftSelect.value = edit;
   previewSelect.value = preview === "list" || (preview !== "" && data.groups[Number(preview)]) ? preview : "list";
+  get("help-group-count").textContent = visible.length + " 项";
+  groupPanel.hidden = !visible.length;
+  if (groupPanel.open) renderGroupOrder(all, visible);
 }
+
+function renderGroupOrder(all, visible) {
+  cancelCommandDrag();
+  groupRows.replaceChildren(...visible.map((group, position) => {
+    const row = document.createElement("li");
+    row.className = "command-heading";
+    row.dataset.sortId = group.source;
+    const heading = document.createElement("span");
+    heading.textContent = (position + 1) + ". " + groupName(group);
+    const actions = sortControls(row, heading, groupRows, visible, position, "功能 " + groupName(group),
+      "拖拽调整功能顺序", (to, action) => {
+        moveItem(all, visible, position, to);
+        groupOrder = all.map(item => item.source);
+        dirty = true;
+        renderGroupOptions();
+        renderPreview();
+        focusMoved(groupRows.children[to], action);
+      });
+    row.append(actions);
+    return row;
+  }));
+}
+
+groupPanel.addEventListener("toggle", () => {
+  cancelCommandDrag();
+  if (!groupPanel.open || !data) return;
+  previewSelect.value = "list";
+  renderGroupOptions();
+  renderPreview();
+});
 
 function triggerWords(field) {
   return field.value.split(/[\r\n,，、]+/u).map(word => word.trim().replace(/\s+/gu, " ")).filter(Boolean);
 }
 
 function renderPreview() {
-  const groups = data.groups.filter(group => group.entries.some(entry => !commandKinds.has(entry.kind))
-    || commandView(group, true).roots.length);
+  const groups = orderedGroups(data.groups, groupOrder).filter(visibleGroup);
   const listWords = triggerWords(listTrigger);
   const helpWords = triggerWords(pageTrigger);
   const prefix = requirePrefix.checked ? "/" : "";
@@ -312,10 +356,52 @@ function noteField(entry, name) {
   return input;
 }
 
+function focusMoved(row, action) {
+  const control = row?.querySelector(action ? '[data-move="' + action + '"]:enabled' : "select");
+  (control || row?.querySelector("button:enabled"))?.focus({preventScroll: true});
+  row?.scrollIntoView({block: "nearest"});
+}
+
+function sortControls(header, heading, list, siblings, position, labelName, hint, move) {
+  const caption = document.createElement("div");
+  caption.className = "command-caption";
+  if (siblings.length > 1) {
+    const grip = document.createElement("span");
+    grip.className = "command-grip";
+    grip.setAttribute("aria-hidden", "true");
+    grip.title = hint;
+    grip.addEventListener("pointerdown", event => {
+      if (busy) return;
+      const item = siblings[position];
+      const name = list === groupRows ? groupName(item) : displayCommand(item);
+      startCommandDrag(event, list, siblings, position, name, to => move(to, "拖拽"));
+    });
+    caption.append(grip);
+  }
+  caption.append(heading);
+  header.append(caption);
+
+  const actions = document.createElement("div");
+  actions.className = "command-buttons";
+  const destinations = [["置顶", 0], ["上移", position - 1], ["下移", position + 1], ["置底", siblings.length - 1]];
+  for (const [label, to] of destinations) {
+    const button = actionButton(label, () => move(to, label));
+    button.dataset.move = label;
+    button.setAttribute("aria-label", label + " " + labelName);
+    if (!siblings[to] || to === position) {
+      button.dataset.locked = "true";
+      button.disabled = true;
+    }
+    actions.append(button);
+  }
+  return actions;
+}
+
 function commandCard(group, all, entry, siblings, targets, parents) {
   const card = document.createElement("div");
   card.className = entry.merge ? "help-entry merged-command" : "help-entry";
   card.dataset.command = entry.id;
+  card.dataset.sortId = entry.id;
   const header = document.createElement("div");
   header.className = "command-heading";
   const heading = document.createElement("span");
@@ -328,47 +414,15 @@ function commandCard(group, all, entry, siblings, targets, parents) {
     if (!rebuild) return;
     renderEditor();
     const moved = get("help-draft-entries").querySelector('[data-command="' + CSS.escape(entry.id) + '"]');
-    const control = moved?.querySelector(action ? '[data-move="' + action + '"]:enabled' : "select");
-    (control || moved?.querySelector("button:enabled"))?.focus({preventScroll: true});
-    moved?.scrollIntoView({block: "nearest"});
+    focusMoved(moved, action);
   }
 
   const position = siblings.indexOf(entry);
-  function move(to, action) {
-    moveCommand(all, siblings, position, to);
-    save(true, action);
-  }
-
-  const grip = document.createElement("span");
-  grip.className = "command-grip";
-  grip.setAttribute("aria-hidden", "true");
-  if (siblings.length > 1) {
-    grip.title = entry.merge ? "拖拽调整同组别名顺序" : "拖拽调整指令顺序";
-    grip.addEventListener("pointerdown", event => {
-      if (!busy) startCommandDrag(event, get("help-draft-entries"), siblings, position,
-        displayCommand(entry), to => move(to, "拖拽"));
+  const actions = sortControls(header, heading, get("help-draft-entries"), siblings, position, entry.name,
+    entry.merge ? "拖拽调整同组别名顺序" : "拖拽调整指令顺序", (to, action) => {
+      moveItem(all, siblings, position, to);
+      save(true, action);
     });
-  } else {
-    grip.hidden = true;
-  }
-  const caption = document.createElement("div");
-  caption.className = "command-caption";
-  caption.append(grip, heading);
-  header.append(caption);
-
-  const actions = document.createElement("div");
-  actions.className = "command-buttons";
-  const destinations = [["置顶", 0], ["上移", position - 1], ["下移", position + 1], ["置底", siblings.length - 1]];
-  for (const [label, to] of destinations) {
-    const button = actionButton(label, () => move(to, label));
-    button.dataset.move = label;
-    button.setAttribute("aria-label", label + " " + entry.name);
-    if (!siblings[to] || to === position) {
-      button.dataset.locked = "true";
-      button.disabled = true;
-    }
-    actions.append(button);
-  }
   const remove = actionButton("删除", () => toggleCommand(group, entry, true));
   remove.className = "delete-action";
   remove.setAttribute("aria-label", "删除 " + entry.name);
@@ -516,6 +570,7 @@ function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {
   const usageSources = new Set(data.groups.filter(group => group.entries.some(entry => entry.kind === "plugin"))
     .map(group => group.source));
   const saved = data.draft;
+  groupOrder = (keepEdits ? groupOrder : saved.group_order || []).filter(source => sources.has(source));
   const previousCommands = keepEdits ? configured : saved.generated_commands || {};
   configured = Object.create(null);
   for (const [source, rows] of Object.entries(previousCommands)) {
@@ -745,7 +800,7 @@ form.addEventListener("submit", async event => {
       draft: {
         title: title.value, provider_id: provider.value, model_timeout_seconds: Number(modelTimeout.value),
         generated_commands: Object.fromEntries(Object.entries(configured).filter(([, rows]) => rows.length)),
-        deleted_commands: [...deleted], command_layout: layout,
+        deleted_commands: [...deleted], command_layout: layout, group_order: groupOrder,
         require_wake_prefix: requirePrefix.checked,
         list_triggers: triggerWords(listTrigger), image_output: imageOutput.checked,
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,

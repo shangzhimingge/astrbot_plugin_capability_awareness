@@ -11,8 +11,8 @@ from .dashboard import DashboardError, revision
 from .help_candidates import command_candidates, configured_commands
 from .help_pages import (
     FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, MODEL_TIMEOUT_RANGE, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
-    command_layout, deleted_commands, generated_commands, group_name, help_note, read_help, short_name, trigger_words,
-    usage_notes, valid_model_timeout,
+    command_layout, deleted_commands, generated_commands, group_name, group_order, help_note, read_help, short_name,
+    trigger_words, usage_notes, valid_model_timeout,
 )
 from .sanitizer import reviewed_text
 
@@ -149,6 +149,8 @@ class HelpDashboard:
         groups = serialized_groups(await self.plugin.catalog.help_groups())
         draft = read_help(self.plugin.config)
         draft_revision = revision(draft)
+        sources = {group["source"] for group in groups}
+        draft["group_order"] = [source for source in draft["group_order"] if source in sources]
         entry_names = {entry["id"]: entry["name"] for group in groups for entry in group["entries"]}
         draft["descriptions"] = {
             key: note for key, value in draft["descriptions"].items()
@@ -465,7 +467,7 @@ class HelpDashboard:
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
         optional = {"labels", "usage_notes", "model_timeout_seconds", "image_output", "require_wake_prefix",
-                    "generated_commands", "deleted_commands", "command_layout"}
+                    "generated_commands", "deleted_commands", "command_layout", "group_order"}
         if not required <= draft.keys() <= required | optional:
             raise DashboardError("帮助草稿格式无效。")
 
@@ -512,6 +514,9 @@ class HelpDashboard:
                     notes[key] = note
 
         sources = {group["source"] for group in data["groups"]}
+        order = group_order(draft.get("group_order", data["draft"]["group_order"]))
+        if order is None or set(order) - sources:
+            raise DashboardError("功能排序包含重复、无效或已过期的功能，请重新读取后再排序。")
         saved_labels = data["draft"]["labels"]
         labels = draft.get("labels", {source: saved_labels[source] for source in sources & saved_labels.keys()})
         if not isinstance(labels, dict) or len(labels) > 4096 or labels.keys() - sources:
@@ -563,6 +568,7 @@ class HelpDashboard:
                 "published": True, "title": title, "provider_id": provider_id, "model_timeout_seconds": timeout,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
                 "descriptions": notes, "labels": names, "usage_notes": usage, "image_output": image_output,
+                "group_order": order,
                 "generated_commands": additions, "deleted_commands": removed, "command_layout": layout,
             }})
         except Exception as exc:

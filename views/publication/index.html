@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.14.0">
-  <script type="module" src="./app.js?v=1.14.0"></script>
-  <script type="module" src="./help.js?v=1.14.0"></script>
+  <link rel="stylesheet" href="./style.css?v=1.15.0">
+  <script type="module" src="./app.js?v=1.15.0"></script>
+  <script type="module" src="./help.js?v=1.15.0"></script>
 </head>
 <body>
   <main class="layout">
@@ -171,6 +171,11 @@
             <h2 id="help-draft-title">编辑帮助</h2>
             <p>拖动左侧手柄排序，或点「置顶」「置底」。主指令带着别名一起移动，别名可在组内排序。并入后共用说明，选「独立显示」可拆分。修改仅影响帮助，保存并发布后生效。</p>
             <p id="help-version"></p>
+            <details id="help-group-order">
+              <summary>功能列表排序 <span id="help-group-count"></span></summary>
+              <p>拖动手柄或用按钮调整顺序。编号随预览更新，发布后按当前会话可见的功能连续编号。</p>
+              <ol id="help-group-rows" aria-label="功能排序"></ol>
+            </details>
             <div class="help-draft-actions">
               <label class="preview-control">功能 <select id="help-draft-selection"></select></label>
               <button id="help-generate-plugin" class="tonal" type="button" disabled>仅生成此插件</button>

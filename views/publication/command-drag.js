@@ -16,10 +16,10 @@ export function startCommandDrag(event, list, siblings, from, name, move) {
   active = gesture;
   grip.setPointerCapture(pointer);
 
-  const byId = new Map(Array.from(list.querySelectorAll("[data-command]"), el => [el.dataset.command, el]));
-  const cards = siblings.map(item => byId.get(item.id));
+  const byId = new Map(Array.from(list.querySelectorAll("[data-sort-id]"), el => [el.dataset.sortId, el]));
+  const cards = siblings.map(item => byId.get(item.id ?? item.source));
   const last = siblings.at(-1);
-  const tail = byId.get(last.aliases.at(-1)?.id || last.id);
+  const tail = byId.get(last.aliases?.at(-1)?.id ?? last.id ?? last.source);
   const badge = document.createElement("div");
   badge.className = "command-drag-badge";
   const startY = event.clientY;

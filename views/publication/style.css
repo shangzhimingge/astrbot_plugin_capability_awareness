@@ -215,7 +215,15 @@ tbody tr:last-child td { border-bottom: 0; }
 .command-grip:active { cursor: grabbing; }
 .command-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 .command-heading .command-buttons button { padding-inline: 9px; }
-#help-draft-entries .drag-source { border-color: var(--accent); background: var(--accent-container); }
+#help-group-order { margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; }
+#help-group-order summary { padding: 10px 14px; font-size: .94rem; font-weight: 650; cursor: pointer; color: var(--accent); }
+#help-group-count { float: right; font-size: .83rem; font-weight: 500; color: var(--muted); }
+#help-group-order p { margin: 0 14px 6px; font-size: .82rem; }
+#help-group-rows { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 7px 10px; margin: 0 0 5px; max-height: min(30rem, 56vh); overflow: auto; }
+#help-group-rows li { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+#help-group-rows .command-caption { flex: 1 1 145px; }
+#help-group-rows .command-caption span:last-child { font-weight: 600; font-size: .9rem; color: var(--text); overflow-wrap: anywhere; }
+#help-group-rows li.drag-source, #help-draft-entries .drag-source { border-color: var(--accent); background: var(--accent-container); }
 .command-drag-badge { position: fixed; pointer-events: none; z-index: 8; color: var(--accent-text); background: var(--accent); padding: 6px 12px; border-radius: 10px; box-shadow: var(--popup-shadow); font-size: .85rem; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .insert-before, .insert-after { position: relative; }
 .insert-before::before, .insert-after::after { content: ""; position: absolute; inset-inline: 0; height: 3px; border-radius: 3px; background: var(--accent); }

@@ -204,8 +204,22 @@ def command_layout(value, allowed=None, *, prune=False):
     return result
 
 
+def group_order(value):
+    """An empty source is the group for public tools without a plugin."""
+    if type(value) is not list or len(value) > 4096:
+        return None
+    if any(source != "" and not identifier(source) for source in value):
+        return None
+    return value if len(set(value)) == len(value) else None
+
+
 def published_groups(groups, draft):
     """Apply deletions and parent visibility without altering the editor catalog."""
+    # Order the session's catalog, never reconstruct it from saved sources.
+    # Stable sorting leaves new groups in catalog order at the end.
+    if order := draft.get("group_order"):
+        ranks = {source: i for i, source in enumerate(order)}
+        groups = sorted(groups, key=lambda group: ranks.get(group.source, len(ranks)))
     deleted = set(draft.get("deleted_commands", ()))
     layouts = draft.get("command_layout", {})
     if not deleted and not layouts:
@@ -302,6 +316,7 @@ def read_help(config):
         } if isinstance(labels, dict) else {},
         "usage_notes": usage_notes(raw.get("usage_notes")) or {},
         "generated_commands": generated_commands(raw.get("generated_commands", {})) or {},
+        "group_order": group_order(raw.get("group_order", [])) or [],
         "command_layout": command_layout(raw.get("command_layout", {})) or {},
         "deleted_commands": deleted_commands(raw.get("deleted_commands", [])) or [],
         "descriptions": {

@@ -51,9 +51,16 @@ export function previewCommand(entry) {
   return {...entry, name: [...new Set(names)].join(" / ")};
 }
 
+// Preserve the catalog's original indices for editing and generation.
+export function orderedGroups(groups, order) {
+  const ranks = new Map(order.map((source, i) => [source, i]));
+  const rank = group => ranks.get(group.source) ?? ranks.size;
+  return [...groups].sort((a, b) => rank(a) - rank(b));
+}
+
 // Rotate only visible sibling slots. Other groups, deleted commands and
 // detached aliases retain their saved positions and all original IDs.
-export function moveCommand(all, siblings, from, to) {
+export function moveItem(all, siblings, from, to) {
   if (from === to || !siblings[from] || !siblings[to]) return;
   const ordered = siblings.slice();
   ordered.splice(to, 0, ...ordered.splice(from, 1));
