@@ -86,20 +86,28 @@ class AstrBotAdapter:
         custom_handlers = defaultdict(dict)
         registered = defaultdict(dict)
         for handler, name, is_group, state, permission, segments in command_nodes(self, access):
-            kind = self.group_type if is_group else self.command_type
-            node = next((f for f in handler.event_filters if type(f) is kind), None)
-            aliases = getattr(node, "alias", None)
-            paths = set()
-            if isinstance(aliases, (set, frozenset, list, tuple)) and len(aliases) <= 128:
-                for alias in aliases:
-                    if public_trigger(alias):
-                        path = " ".join([*reversed(segments[1:]), alias])
-                        if public_trigger(path):
-                            paths.add(path)
-            registered[handler.handler_module_path][name] = sorted(paths)
-            handler_name = getattr(handler, "handler_name", None)
-            if type(handler_name) is str and state == "available" and permission == "member":
-                commands[handler.handler_module_path][name] = handler_name
+            try:
+                module = handler.handler_module_path
+                if type(module) is not str:
+                    continue
+                registered[module].setdefault(name, [])
+                kind = self.group_type if is_group else self.command_type
+                node = next((f for f in handler.event_filters if type(f) is kind), None)
+                aliases = getattr(node, "alias", None)
+                paths = set()
+                if isinstance(aliases, (set, frozenset, list, tuple)) and len(aliases) <= 128:
+                    for alias in aliases:
+                        if public_trigger(alias):
+                            path = " ".join([*reversed(segments[1:]), alias])
+                            if public_trigger(path):
+                                paths.add(path)
+                registered[module][name] = sorted(paths)
+                handler_name = getattr(handler, "handler_name", None)
+                if type(handler_name) is str and state == "available" and permission == "member":
+                    commands[module][name] = handler_name
+            except Exception:
+                # A broken alias accessor must not disable config discovery for every plugin.
+                self.debug("help command aliases")
         for handler in self.commands():
             try:
                 if not self.is_message_handler(handler) or handler.enabled is not True:

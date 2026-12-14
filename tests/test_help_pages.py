@@ -676,6 +676,116 @@ class Plugin:
         self.assertFalse((await self.plugin.generate_help())[1]["listener_candidates"])
 
     @run_without_io
+    async def test_nested_settings_reach_the_draft_and_refresh_without_model_disclosure(self):
+        class Config(dict):
+            schema = {"feature": {"type": "object", "items": {
+                "phrase": {"type": "string", "description": "自定义指令", "default": "旧默认"},
+                "secret_trigger": {"type": "string", "description": "触发词", "invisible": True},
+                "rules": {"type": "template_list"},
+            }}}
+
+        self.own.config = Config(manual_capabilities=[{"command_name": "未公开手工项"}])
+        settings = Config(feature={
+            "phrase": "实际查询词",
+            "secret_trigger": "隐私字段",
+            "more": {"routes": {"triggerKeywords": ["天气查询", "周末天气", "天气指令"], "lookup_command": "/查分"}},
+            "rules": [{"trigger_words": "查课、查时间"}, {"enabled": False, "command": "停用项"}],
+            "response": {"command": "回复正文"},
+            "blacklist": {"triggers": "黑名单词"},
+        })
+        self.course.star_cls = SimpleNamespace(_config=settings)
+        snap = await self.snapshot()
+        for strategy in ("model", "local"):
+            self.main.request.payload = {
+                "revision": snap["revision"], "provider_id": "chat-test", "offset": 0,
+                "strategy": strategy, "source": self.course.name,
+            }
+            with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+                code, result = await self.plugin.generate_help()
+            self.assertEqual(code, 200)
+            words = {row["text"] for row in result["generated_commands"][self.course.name]}
+            self.assertEqual(words, {"实际查询词", "天气查询", "周末天气", "天气指令", "/查分", "查课", "查时间"})
+            self.assertNotIn("天气查询", self.context.generation_calls[-1]["prompt"])
+            self.assertEqual(self.config.writes, 0)
+        settings["feature"].clear()
+        _, fresh = await self.plugin.generate_help()
+        self.assertEqual(fresh["generated_commands"], {self.course.name: []})
+
+    @run_without_io
+    async def test_generated_alias_without_overview_tracks_command_visibility(self):
+        self.config["public_entries"] = [f"command:{self.course.name}:本周课表"]
+        self.plugin._apply_config()
+        self.course.config = {"trigger_keywords": ["未公开触发词"], "command_aliases": {"本周课表": "查本周"}}
+        self.handlers[0].event_filters[0].alias.add("周安排")
+        snap = await self.snapshot()
+        self.main.request.payload = {
+            "revision": snap["revision"], "provider_id": "", "strategy": "local",
+            "offset": 0, "source": self.course.name,
+        }
+        _, result = await self.plugin.generate_help()
+        additions = result["generated_commands"]
+        self.assertCountEqual([row["text"] for row in additions[self.course.name]], ["查本周", "周安排"])
+        self.assertEqual((await self.publish(snap, generated_commands=additions))[0], 200)
+        event = Event(group=True)
+        event.message_str = "虚断帮助 大学课表"
+        text = (await anext(self.plugin.send_public_help(event))).text
+        self.assertIn("查本周", text)
+        self.assertNotIn("未公开触发词", text)
+        self.handlers[0].enabled = False
+        self.assertNotIn("查本周", (await anext(self.plugin.send_public_help(event))).text)
+
+    @run_without_io
+    async def test_delete_restore_registered_and_generated_commands_survives_reload(self):
+        self.course.config = {"custom_commands": ["看课表", "查日程"], "command_aliases": {"本周课表": "本周别名"}}
+        snap = await self.snapshot()
+        self.main.request.payload = {
+            "revision": snap["revision"], "provider_id": "", "strategy": "local",
+            "offset": 0, "source": self.course.name,
+        }
+        _, result = await self.plugin.generate_help()
+        additions = result["generated_commands"]
+        remove = [f"command:{self.course.name}:本周课表", f"configured:{self.course.name}:查日程"]
+        code, saved = await self.publish(snap, generated_commands=additions, deleted_commands=remove)
+        self.assertEqual(code, 200)
+        self.plugin._apply_config()
+        self.assertEqual(saved["draft"]["deleted_commands"], remove)
+        event = Event(group=True)
+        event.message_str = "虚断帮助 大学课表"
+        text = (await anext(self.plugin.send_public_help(event))).text
+        self.assertIn("看课表", text)
+        for word in ("查日程", "本周课表", "本周别名"):
+            self.assertNotIn(word, text)
+        groups = await self.plugin.catalog.help_groups(event)
+        page = help_pages.help_page(groups, self.plugin._help, help_pages.HelpMatch("help", "大学课表", "虚断帮助"),
+                                    group_chat=True, image_mode=True)
+        self.assertIn("看课表", page.body)
+        self.assertNotIn("本周别名", page.body)
+        self.assertTrue(self.handlers[0].enabled)
+        self.assertIn("本周课表", [e.name for g in groups for e in g.entries])
+        # A legacy editor omitting both new fields must preserve the decision.
+        _, saved = await self.publish(saved)
+        self.assertEqual(saved["draft"]["deleted_commands"], remove)
+        code, restored = await self.publish(saved, deleted_commands=[])
+        self.assertEqual(code, 200)
+        text = (await anext(self.plugin.send_public_help(event))).text
+        self.assertIn("本周别名", text)
+        self.assertIn("查日程", text)
+        self.assertIn("本周课表", text)
+        self.assertFalse(restored["draft"]["deleted_commands"])
+
+    @run_without_io
+    async def test_reject_invalid_or_foreign_command_edits(self):
+        snap = await self.snapshot()
+        for key in [f"plugin:{self.course.name}", f"tool:{self.course.name}:lookup_schedule",
+                    f"command:{self.course.name}:维护课表", "configured:missing:伪造", 1]:
+            self.assertEqual((await self.publish(snap, deleted_commands=[key]))[0], 400)
+        for source, text, target in [(self.course.name, "新用法", "维护课表"), (self.other.name, "伪造", ""),
+                                     (self.course.name, "https://example.com", ""), (self.course.name, "admin", "")]:
+            rows = {source: [{"text": text, "target": target, "scope": "all"}]}
+            self.assertEqual((await self.publish(snap, generated_commands=rows))[0], 400)
+        self.assertEqual(self.config.writes, 0)
+
+    @run_without_io
     async def test_inline_dice_examples_use_live_prefixes_and_publish(self):
         self.course.root_dir_name = self.course.name
         self.course.config = {"command_prefixes": "骰子\n.\n！\n。\n/\n!\n.\nhttps://bad.example"}

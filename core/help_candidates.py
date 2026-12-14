@@ -6,14 +6,22 @@ from itertools import islice
 
 from .sanitizer import USAGE_PREFIXES, command_path, is_management, reviewed_text, usage_trigger
 
-_COMMAND_FIELDS = (
+_COMMAND_FIELDS = {
     "command", "commands", "cmd", "cmds", "custom_command", "custom_commands",
     "trigger", "triggers", "trigger_word", "trigger_words", "command_triggers",
-    "command_aliases", "cmd_aliases", "command_names", "自定义指令", "指令别名", "触发词",
-    "command_settings", "command_config", "trigger_settings", "trigger_config",
-)
+    "trigger_keyword", "trigger_keywords", "command_names", "command_name", "command_list",
+    "自定义指令", "自定义命令", "触发词", "触发关键词", "指令", "命令",
+}
+_ALIAS_FIELDS = {"command_aliases", "cmd_aliases", "指令别名", "命令别名", "command_alias", "cmd_alias"}
 _PREFIX_FIELDS = ("command_prefixes", "command_prefix", "cmd_prefix", "prefix")
-_NAMED_FIELD = re.compile(r"[a-zA-Z]\w{0,40}_(?:commands?|cmds?|trigger_words?|command_aliases)$")
+_NAMED_FIELD = re.compile(r"[a-z]\w{0,48}_(?:commands?|cmds?|triggers?|trigger_(?:words?|keywords?)|command_aliases)$")
+_FIELD_LABEL = re.compile(r"(?:自定义(?:命令|指令)|触发(?:词|关键词|命令|指令)|指令别名|命令别名|(?:指令|命令)名称)(?:列表)?$")
+_SKIP_FIELD = re.compile(
+    r"(?:^|_)(?:admin|owner|superuser|permission|private|internal|debug|auth|token|secret|key|password|"
+    r"blacklist|whitelist|allowlist|denylist|blocked|disabled|ignore|output|reply|replies|prompt|"
+    r"response|responses|message|messages|template|templates|regex|pattern|credentials?)(?:_|$)|"
+    r"权限|管理员|私有|内部|黑名单|白名单|屏蔽|忽略|回复文案|密码|密钥|调试|正则", re.I,
+)
 _RESTRICTED = re.compile(
     r"权限|管理员|私有|内部|禁用|启用|密钥|隐藏|重载|退群|授权|调试|"
     r"\b(?:owner|private|internal|debug|superuser|admin|root|secret|token|password|api_key)\b", re.I,
@@ -25,87 +33,128 @@ def public_trigger(value):
     body = text.lstrip(USAGE_PREFIXES + "-")
     if not body or len(text) > 48 or body.isdecimal() or _RESTRICTED.search(body):
         return ""
-    if not reviewed_text(body, 48) or is_management(body) or _RESTRICTED.search(body.replace("_", " ")):
+    # A label such as “课表指令” is not a free-form model instruction.
+    if not reviewed_text(body.replace("指令", "命令"), 48) or is_management(body) or _RESTRICTED.search(body.replace("_", " ")):
         return ""
     return text
 
 
 def _values(raw, *, aliases=False):
-    items = raw[:40] if isinstance(raw, (list, tuple)) else [raw]
+    items = raw[:64] if isinstance(raw, (list, tuple)) else [raw]
     for item in items:
-        if type(item) is str and len(item) <= 1024:
+        if type(item) is str and len(item) <= 2048:
             for word in re.split(r"[\s,，、;；]+" if aliases else r"[\r\n,，、;；]+", item):
                 if word.strip():
                     yield word.strip()
 
 
-def configured_commands(metadata):
-    """Read only named command fields, never reply templates, credentials or arbitrary strings."""
+def _live_config(metadata):
+    # AstrBot normally stores the AstrBotConfig (and its schema) on StarMetadata.
     config = getattr(metadata, "config", None)
-    if not isinstance(config, Mapping):
-        return {}, []
+    if isinstance(config, Mapping) and config:
+        return config
+    instance = getattr(metadata, "star_cls", None)
+    if instance is not None:
+        # Never execute a third-party config property or load arbitrary files.
+        fields = getattr(instance, "__dict__", {})
+        for key in ("config", "_config", "cfg"):
+            if isinstance(fields.get(key), Mapping):
+                return fields[key]
+    return {}
+
+
+def configured_commands(metadata):
+    """Read live values, not schema defaults. Bound traversal and inspect only command fields."""
+    config = _live_config(metadata)
     prefixes, entries = {}, {}
-    for key in _PREFIX_FIELDS:
-        if key not in config:
-            continue
-        usable = {}
-        for value in _values(config[key]):
-            if (len(value) == 1 and value in USAGE_PREFIXES + "-") or (
-                len(value) <= 16 and command_path(value) and public_trigger(value)
-            ):
-                usable[value] = None
-        # An explicitly empty setting overrides any literal default in the source.
-        prefixes[key] = tuple(usable)[:20]
+    remaining = 2048
 
     def collect(value, target=""):
         for word in _values(value, aliases=bool(target)):
-            if len(entries) >= 40:
+            if len(entries) >= 100:
                 break
             if text := public_trigger(word):
-                entries.setdefault(text, target)
+                if target or text not in entries:
+                    entries[text] = target
 
     def record(row):
         if row.get("enabled") is False or row.get("admin_only") is True:
             return
-        for field in ("command", "cmd", "trigger", "trigger_words", "aliases"):
-            collect(row.get(field))
+        for field in (*sorted(_COMMAND_FIELDS), "aliases", "alias", "keywords", "keyword"):
+            if field in row:
+                collect(row[field])
 
-    def settings(section, depth):
-        for key in islice(section, 256):
-            if type(key) is not str:
+    def walk(section, schema, depth=0, command_section=False):
+        nonlocal remaining
+        if depth > 5 or remaining <= 0 or section.get("enabled") is False or section.get("admin_only") is True:
+            return
+        for raw_key in islice(section, 512):
+            if remaining <= 0:
+                return
+            remaining -= 1
+            if type(raw_key) is not str or len(raw_key) > 96:
                 continue
-            if key not in _COMMAND_FIELDS and (
-                not _NAMED_FIELD.fullmatch(key) or not public_trigger(key.replace("_", " "))
-            ):
+            key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", raw_key).lower()
+            field = schema.get(raw_key) if isinstance(schema, Mapping) else None
+            field = field if isinstance(field, Mapping) else {}
+            label = field.get("description")
+            label = label.strip() if type(label) is str else ""
+            if field.get("invisible") or field.get("secret") or _SKIP_FIELD.search(key) or _SKIP_FIELD.search(label):
                 continue
-            value = section[key]
+            value = section[raw_key]
+            if key in _PREFIX_FIELDS and (key != "prefix" or not depth or command_section):
+                usable = {}
+                for word in _values(value):
+                    if (len(word) == 1 and word in USAGE_PREFIXES + "-") or (
+                        len(word) <= 16 and command_path(word) and public_trigger(word)
+                    ):
+                        usable[word] = None
+                prefixes.setdefault(key, tuple(usable)[:20])
+                continue
+            aliases = key in _ALIAS_FIELDS or (key in ("aliases", "alias") and (command_section or not depth))
+            explicit = key in _COMMAND_FIELDS or aliases or _NAMED_FIELD.fullmatch(key) or (
+                _FIELD_LABEL.search(label) and "前缀" not in label
+            )
             if isinstance(value, Mapping):
-                if key in ("command_aliases", "cmd_aliases", "指令别名"):
-                    for target, raw in islice(value.items(), 64):
+                if aliases or label.endswith(("命令别名", "指令别名")):
+                    for target, raw in islice(value.items(), 100):
                         if public_trigger(target):
                             collect(raw, target)
-                elif key in ("commands", "custom_commands", "自定义指令"):
+                elif key in ("commands", "custom_commands", "自定义指令", "自定义命令") and not field.get("items"):
                     for name, raw in islice(value.items(), 64):
                         if not public_trigger(name):
                             continue
                         if isinstance(raw, Mapping):
                             record(raw)
                         elif type(raw) is str:
-                            # Trigger-to-reply maps: the value may contain private content.
+                            # Trigger-to-reply maps: never copy reply bodies.
                             collect(name)
-                elif depth == 0:
-                    settings(value, 1)
-            elif isinstance(value, list):
-                for raw in value[:40]:
+                else:
+                    walk(value, field.get("items"), depth + 1, key in (
+                        "commands", "command_settings", "command_config", "trigger_settings", "trigger_config",
+                    ))
+            elif explicit:
+                for raw in value[:64] if isinstance(value, list) else (value,):
                     if isinstance(raw, Mapping):
                         record(raw)
                     else:
                         collect(raw)
-            else:
-                collect(value)
+            elif isinstance(value, list) and field.get("type") == "template_list":
+                templates = field.get("templates")
+                for row in value[:64]:
+                    if not isinstance(row, Mapping):
+                        continue
+                    template = row.get("__template_key")
+                    sub = None
+                    if isinstance(templates, Mapping) and templates:
+                        spec = templates.get(template) if type(template) is str else None
+                        if not isinstance(spec, Mapping):
+                            continue
+                        sub = spec.get("items")
+                    walk(row, sub, depth + 1)
 
-    settings(config, 0)
-    return prefixes, list(entries.items())
+    walk(config, getattr(config, "schema", None))
+    return {key: prefixes[key] for key in _PREFIX_FIELDS if key in prefixes}, list(entries.items())
 
 
 def prefixed(prefix, name):
@@ -123,16 +172,26 @@ def command_candidates(configured, prefixes, examples, registered, public, scope
         path = name.lstrip(USAGE_PREFIXES + "-").casefold().split()
         return any(" ".join(path[:i]) in hidden for i in range(1, len(path) + 1))
 
+    live_aliases = {alias: name for name in sorted(public) for alias in registered.get(name, ())}
     for text, target in configured:
-        if blocked(text) or (target and target not in public) or text in public:
+        # Support maps in both directions when one side is a public command.
+        if text in public and target and target not in registered:
+            text, target = target, text
+        if blocked(text) or text in public or (target and blocked(target)):
             continue
+        # Some alias maps use a profile ID rather than a canonical name.
+        target = live_aliases.get(text, target)
+        if target and target not in public:
+            if registered:
+                continue
+            target = ""
         yield {"text": text, "match": "配置别名" if target else "配置触发词", "scope": scope,
-               **({"description": "同 " + target} if target else {})}
+               **({"description": "同 " + target, "target": target} if target else {})}
 
     for name in sorted(public):
         for alias in registered.get(name, ()):
             if alias not in public and not blocked(alias):
-                yield {"text": alias, "match": "注册别名", "description": "同 " + name, "scope": scope}
+                yield {"text": alias, "match": "注册别名", "target": name, "description": "同 " + name, "scope": scope}
 
     if not prefixes:
         return

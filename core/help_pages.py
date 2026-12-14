@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from .help_candidates import public_trigger
 from .registry import Entry
 from .sanitizer import command_path, identifier, is_management, reviewed_text, usage_trigger
 
@@ -97,6 +98,90 @@ def usage_notes(value):
     return cleaned
 
 
+def generated_commands(value):
+    """Normalized, reviewed additions to help only; never register new handlers."""
+    if not isinstance(value, dict) or len(value) > 512:
+        return None
+    result = {}
+    count = 0
+    for source, rows in value.items():
+        if not identifier(source) or type(rows) is not list or len(rows) > 100:
+            return None
+        count += len(rows)
+        if count > 4096:
+            return None
+        unique = {}
+        for row in rows:
+            if not isinstance(row, dict) or row.keys() - {"text", "scope", "target", "description"}:
+                return None
+            text = public_trigger(row.get("text"))
+            target = row.get("target", "")
+            scope = row.get("scope")
+            note = row.get("description", "")
+            if not text or scope not in ("group", "all") or type(target) is not str:
+                return None
+            if target and (not command_path(target) or is_management(target)):
+                return None
+            if type(note) is not str or len(note) > TEXT_LIMIT:
+                return None
+            if note.strip() and (not reviewed_text(note, TEXT_LIMIT) or is_management(note)):
+                return None
+            unique.setdefault(text.casefold(), {
+                "text": text, "scope": scope, "target": target, "description": reviewed_text(note, TEXT_LIMIT),
+            })
+        if unique:
+            result[source] = list(unique.values())
+    return result
+
+
+def deleted_commands(value):
+    if type(value) is not list or len(value) > 4096:
+        return None
+    for item in value:
+        if type(item) is not str or len(item) > 210:
+            return None
+        kind, _, path = item.partition(":")
+        source, _, name = path.partition(":")
+        if not identifier(source) or kind not in ("command", "configured"):
+            return None
+        if not (command_path(name) if kind == "command" else public_trigger(name)):
+            return None
+    return sorted(set(value))
+
+
+def published_groups(groups, draft):
+    """Keep the editor's full catalog. Apply removals only to chat help."""
+    deleted = set(draft.get("deleted_commands", ()))
+    if not deleted:
+        return groups
+    result = []
+    for group in groups:
+        entries = [entry for entry in group.entries if entry.id not in deleted]
+        if entries:
+            result.append(group._replace(entries=entries))
+    return result
+
+
+def extra_command_lines(group, draft, group_chat, description_limit):
+    commands = {entry.name for entry in group.entries if entry.kind in ("command", "command_group")}
+    overview = any(entry.kind == "plugin" for entry in group.entries)
+    deleted = set(draft.get("deleted_commands", ()))
+    usage = draft.get("usage_notes", {}).get(group.source)
+    manual = set()
+    if overview and usage and (group_chat or usage["scope"] == "all"):
+        manual = {line.partition(" — ")[0] for line in usage["text"].splitlines()}
+    for row in draft.get("generated_commands", {}).get(group.source, ()):
+        text, target = row["text"], row["target"]
+        if text in manual or text in commands or f"configured:{group.source}:{text}" in deleted:
+            continue
+        if (target and target not in commands) or (not target and not overview):
+            continue
+        if not group_chat and row["scope"] == "group":
+            continue
+        note = row["description"][:description_limit]
+        yield f"• {text} — {note}" if note else f"• {text}"
+
+
 def valid_model_timeout(value):
     low, high = MODEL_TIMEOUT_RANGE
     return type(value) is int and low <= value <= high
@@ -122,6 +207,8 @@ def read_help(config):
             if type(source) is str and len(source) <= 96 and (name := short_name(text, source))
         } if isinstance(labels, dict) else {},
         "usage_notes": usage_notes(raw.get("usage_notes")) or {},
+        "generated_commands": generated_commands(raw.get("generated_commands", {})) or {},
+        "deleted_commands": deleted_commands(raw.get("deleted_commands", [])) or [],
         "descriptions": {
             key: value for key, text in list(notes.items())[:4096]
             if type(key) is str and len(key) <= 210 and (value := reviewed_text(text, TEXT_LIMIT))
@@ -378,6 +465,7 @@ def page_text(heading, lines, page, hint):
 
 
 def help_page(groups, draft, match, description_limit=None, *, group_chat=False, image_mode=False, wake_prefix=""):
+    groups = published_groups(groups, draft)
     kind, arg, trigger = match
     list_triggers, help_triggers = draft["list_triggers"], draft["help_triggers"]
     list_trigger = next((item for item in list_triggers if item.casefold() == trigger.casefold()), list_triggers[0])
@@ -432,6 +520,8 @@ def help_page(groups, draft, match, description_limit=None, *, group_chat=False,
             if entry.kind in kinds:
                 description = note(entry)
                 items.append(f"• {entry.name} — {description}" if description else f"• {entry.name}")
+        if "command" in kinds:
+            items.extend(extra_command_lines(group, draft, group_chat, description_limit))
         if items:
             if lines:
                 lines.append("")

@@ -205,6 +205,13 @@ tbody tr:last-child td { border-bottom: 0; }
 #help-listener-candidates p { margin-top: 8px; font-size: .8rem; color: inherit; }
 #help-usage-editor { margin-bottom: 16px; }
 #help-version { display: inline-flex; margin-top: 8px; padding: 3px 9px; color: var(--muted); background: var(--soft); border-radius: 999px; font-size: .75rem; }
+.command-heading, .command-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.command-heading { justify-content: space-between; }
+.command-actions { margin-block: 8px; }
+.command-heading button, .command-actions button { min-height: 32px; padding: 4px 12px; font-size: .8rem; overflow-wrap: anywhere; max-width: 100%; }
+.command-heading button, #help-usage-actions button { color: var(--error); background: var(--error-bg); }
+#help-removed { margin-block: 12px; }
+#help-removed summary { cursor: pointer; font-weight: 600; }
 #help-draft-entries { display: grid; gap: 10px; max-height: 38rem; overflow: auto; padding: 4px; }
 .help-entry { display: grid; min-width: 0; gap: 7px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); overflow-wrap: anywhere; font-size: .88rem; font-weight: 620; }
 .help-note { font-size: .9rem; }

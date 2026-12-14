@@ -1,7 +1,7 @@
-import {createModelPicker} from "./model-picker.js?v=1.12.0";
+import {createModelPicker} from "./model-picker.js?v=1.12.1";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.12.0";
+const EDITOR_VERSION = "v1.12.1";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -42,6 +42,48 @@ let usageDraft = Object.create(null);
 let dirty = false;
 let busy = false;
 
+const commandKinds = new Set(["command", "command_group"]);
+let configured = Object.create(null);
+let deleted = new Set();
+
+function commandId(source, text) {
+  return "configured:" + source + ":" + text;
+}
+
+function commandRows(group) {
+  return (configured[group.source] || []).map(row => ({
+    id: commandId(group.source, row.text), kind: "command", name: row.text,
+    description: row.description, row,
+  }));
+}
+
+function parentDeleted(group, entry) {
+  return entry.row?.target && deleted.has("command:" + group.source + ":" + entry.row.target);
+}
+
+function visibleEntries(group) {
+  const manual = new Set((usageDraft[group.source]?.text || "").split("\n").map(line => line.trim().split(" — ", 1)[0]));
+  const extra = commandRows(group).filter(entry => !manual.has(entry.name) && !parentDeleted(group, entry));
+  return [...group.entries, ...extra].filter(entry => !deleted.has(entry.id));
+}
+
+function refreshCommands(source, rows) {
+  const previous = new Map((configured[source] || []).map(row => [row.text, row]));
+  configured[source] = rows.map(row => {
+    const prior = previous.get(row.text);
+    return prior?.target === row.target && prior?.description ? {...row, description: prior.description} : {...row};
+  });
+  const live = new Set(rows.map(row => row.text));
+  for (const name of previous.keys()) {
+    if (!live.has(name)) deleted.delete(commandId(source, name));
+  }
+}
+
+function candidatesFor(source) {
+  const automatic = new Set((configured[source] || []).map(row => row.text));
+  return (listenerCandidates[source] || []).filter(row => !automatic.has(row.text));
+}
+
 function message(text, tone = "") {
   get("help-message").textContent = text;
   get("help-message").dataset.tone = tone;
@@ -75,8 +117,10 @@ function renderGroupOptions() {
   const preview = previewSelect.value;
   const options = data.groups.map((group, index) => {
     const name = groupName(group);
-    const count = listenerCandidates[group.source]?.length;
-    return option(String(index), count ? name + "（" + count + " 个候选触发词）" : name);
+    const count = candidatesFor(group.source).length;
+    const auto = commandRows(group).filter(entry => !deleted.has(entry.id) && !parentDeleted(group, entry)).length;
+    const counts = [auto && auto + " 条配置/别名", count && count + " 个候选"].filter(Boolean);
+    return option(String(index), counts.length ? name + "（" + counts.join("，") + "）" : name);
   });
   draftSelect.replaceChildren(...options);
   previewSelect.replaceChildren(option("list", "功能总表"), ...options.map(node => node.cloneNode(true)));
@@ -89,7 +133,7 @@ function triggerWords(field) {
 }
 
 function renderPreview() {
-  const groups = data.groups;
+  const groups = data.groups.filter(group => group.entries.some(entry => !deleted.has(entry.id)));
   const listWords = triggerWords(listTrigger);
   const helpWords = triggerWords(pageTrigger);
   const prefix = requirePrefix.checked ? "/" : "";
@@ -112,11 +156,16 @@ function renderPreview() {
     lines.push("", "查看帮助：" + helpWord + " <编号或功能名>",
       "翻页：" + listWord + (shared ? " 第<页码>页" : " <页码>"));
   } else {
-    const index = Number(previewSelect.value);
-    const group = groups[index];
-    const body = group.entries.filter(entry => entry.kind === "plugin").map(description).filter(Boolean);
+    const group = data.groups[Number(previewSelect.value)];
+    const index = groups.indexOf(group);
+    if (index < 0) {
+      get("help-preview").textContent = "全部指令已删除，该插件不再出现在帮助列表中。";
+      return;
+    }
+    const visible = visibleEntries(group);
+    const body = visible.filter(entry => entry.kind === "plugin").map(description).filter(Boolean);
     for (const [section, kinds] of helpSections) {
-      const entries = group.entries.filter(entry => kinds.includes(entry.kind));
+      const entries = visible.filter(entry => kinds.includes(entry.kind));
       if (!entries.length) continue;
       if (body.length) body.push("");
       body.push(section);
@@ -137,7 +186,7 @@ function renderPreview() {
       body.push(usage.scope === "group" ? "群聊用法" : "使用示例", ...usageLines.map(line => "• " + formatUsage(line)));
     }
     if (!body.length) body.push("暂无帮助说明。");
-    if (group.entries.some(entry => entry.invocation === "chat_command")) {
+    if (visible.some(entry => entry.invocation === "chat_command")) {
       body.push("", "发送命令时按当前会话规则添加唤醒前缀。");
     }
     lines = [groupName(group) + " · 指令帮助", "", ...body];
@@ -156,7 +205,7 @@ function renderEditor() {
   const usage = canEditUsage && usageDraft[group.source];
   usageText.value = usage?.text || "";
   usageScope.value = usage?.scope || "group";
-  const candidates = canEditUsage && listenerCandidates[group.source];
+  const candidates = canEditUsage && candidatesFor(group.source);
   get("help-listener-candidates").hidden = !candidates?.length;
   const candidateList = get("help-listener-list");
   candidateList.replaceChildren(...(candidates || []).map(candidate => {
@@ -208,30 +257,89 @@ function renderEditor() {
     row.append(add);
     return row;
   }));
+  renderUsageRows();
   const entries = get("help-draft-entries");
   const content = document.createDocumentFragment();
-  for (const entry of group?.entries || []) {
-    const label = document.createElement("label");
-    label.className = "help-entry";
+  const removed = [];
+  const configuredRows = group ? commandRows(group) : [];
+  const all = [...configuredRows, ...(group?.entries || [])];
+  for (const entry of all) {
+    const name = entry.row ? (entry.row.target ? "别名" : "配置触发词") + " · " + entry.name
+      : entry.kind === "plugin" ? "简介"
+      : commandKinds.has(entry.kind) ? entry.name : labelFor(entry) + " · " + entry.name;
+    if (deleted.has(entry.id)) {
+      const undo = actionButton("恢复 " + name, () => toggleCommand(group, entry, false));
+      removed.push(undo);
+      continue;
+    }
+    if (parentDeleted(group, entry)) continue;
+    const card = document.createElement("div");
+    card.className = "help-entry";
+    const header = document.createElement("div");
+    header.className = "command-heading";
     const heading = document.createElement("span");
-    heading.textContent = entry.kind === "plugin" ? "简介"
-      : ["command", "command_group"].includes(entry.kind) ? entry.name : labelFor(entry) + " · " + entry.name;
+    heading.textContent = name + (entry.row?.scope === "group" ? "（仅群聊）" : "");
+    header.append(heading);
+    if (commandKinds.has(entry.kind)) {
+      const remove = actionButton("删除", () => toggleCommand(group, entry, true));
+      remove.setAttribute("aria-label", "删除 " + entry.name);
+      header.append(remove);
+    }
     const input = document.createElement("textarea");
     input.className = "help-note";
+    input.setAttribute("aria-label", name + "的说明");
     input.rows = 2;
     input.maxLength = 240;
-    input.value = notes[entry.id] || "";
-    input.placeholder = entry.description;
+    input.value = entry.row ? entry.row.description : notes[entry.id] || "";
+    input.placeholder = entry.row ? "可填写用法说明" : entry.description;
     input.disabled = busy;
     input.addEventListener("input", () => {
-      notes[entry.id] = input.value;
+      if (entry.row) entry.row.description = input.value;
+      else notes[entry.id] = input.value;
       dirty = true;
       renderPreview();
     });
-    label.append(heading, input);
-    content.append(label);
+    card.append(header, input);
+    content.append(card);
   }
   entries.replaceChildren(content);
+  get("help-removed").hidden = !removed.length;
+  get("help-removed-title").textContent = "已从帮助删除（" + removed.length + "）";
+  get("help-removed-list").replaceChildren(...removed);
+}
+
+function actionButton(label, callback) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.disabled = busy;
+  button.addEventListener("click", callback);
+  return button;
+}
+
+function toggleCommand(group, entry, remove) {
+  if (remove) deleted.add(entry.id);
+  else deleted.delete(entry.id);
+  dirty = true;
+  previewSelect.value = draftSelect.value;
+  renderGroupOptions();
+  renderEditor();
+  renderPreview();
+  message("「" + groupName(group) + "」" + (remove ? "已从帮助删除 " : "已恢复 ") + entry.name + "，保存并发布后生效。");
+}
+
+function renderUsageRows() {
+  const lines = usageText.value.split("\n");
+  const buttons = [];
+  lines.forEach((line, index) => {
+    if (!line.trim()) return;
+    buttons.push(actionButton("删除 " + line.split(" — ", 1)[0], () => {
+      lines.splice(index, 1);
+      usageText.value = lines.join("\n");
+      updateUsage();
+    }));
+  });
+  get("help-usage-actions").replaceChildren(...buttons);
 }
 
 function updateUsage() {
@@ -239,6 +347,7 @@ function updateUsage() {
   if (!group?.entries.some(entry => entry.kind === "plugin")) return;
   if (usageText.value.trim()) usageDraft[group.source] = {scope: usageScope.value, text: usageText.value};
   else delete usageDraft[group.source];
+  renderUsageRows();
   dirty = true;
   renderPreview();
 }
@@ -249,7 +358,7 @@ function setBusy(active) {
     field.disabled = active;
   }
   displayName.disabled = active || !data?.groups.length;
-  for (const input of form.querySelectorAll("textarea, #help-listener-list button, #help-listener-list select")) input.disabled = active;
+  for (const input of form.querySelectorAll("textarea, .help-content button, #help-listener-list select")) input.disabled = active;
   provider.setDisabled(active);
   generate.disabled = active || !provider.available || !data?.groups.length;
   generateLocal.disabled = active || !data?.groups.length;
@@ -281,6 +390,15 @@ function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {
   const usageSources = new Set(data.groups.filter(group => group.entries.some(entry => entry.kind === "plugin"))
     .map(group => group.source));
   const saved = data.draft;
+  const previousCommands = keepEdits ? configured : saved.generated_commands || {};
+  configured = Object.create(null);
+  for (const [source, rows] of Object.entries(previousCommands)) {
+    if (!sources.has(source)) continue;
+    configured[source] = rows.filter(row => row.target ? ids.has("command:" + source + ":" + row.target) : usageSources.has(source))
+      .map(row => ({...row}));
+    for (const row of configured[source]) ids.add(commandId(source, row.text));
+  }
+  deleted = new Set([...(keepEdits ? deleted : saved.deleted_commands || [])].filter(id => ids.has(id)));
   notes = refreshFields(saved.descriptions, ids, keepEdits ? notes : null, previousDraft?.descriptions);
   names = refreshFields(saved.labels, sources, keepEdits ? names : null, previousDraft?.labels);
   usageDraft = Object.assign(Object.create(null),
@@ -407,6 +525,7 @@ async function generateDraft(initialStrategy, group) {
   let strategy = initialStrategy;
   let offset = 0;
   let generated = 0;
+  let detected = 0;
   let renamed = 0;
   let localRows = 0;
   let modelIssue = "";
@@ -436,6 +555,11 @@ async function generateDraft(initialStrategy, group) {
         generated++;
       }
       Object.assign(names, result.labels);
+      for (const [source, rows] of Object.entries(result.generated_commands || {})) {
+        if (rows.length || configured[source]?.length) dirty = true;
+        refreshCommands(source, rows);
+        detected += rows.length;
+      }
       Object.assign(foundCandidates, result.listener_candidates);
       listenerCandidates = Object.assign(Object.create(null), otherCandidates, foundCandidates);
       renamed += Object.keys(result.labels).length;
@@ -449,7 +573,7 @@ async function generateDraft(initialStrategy, group) {
         : result.mode === "timeout" ? "本批超时，下一批将减少条目，" : "";
       message(target + progress + "已处理 " + result.processed + "/" + result.total + " 条能力…");
     }
-    const candidateGroups = Object.values(foundCandidates).filter(rows => rows.length);
+    const candidateGroups = Object.keys(foundCandidates).map(candidatesFor).filter(rows => rows.length);
     const candidateCount = candidateGroups.reduce((sum, rows) => sum + rows.length, 0);
     const outcome = generated || renamed ? "新增或更新 " + renamed + " 个功能名和 " + generated + " 条说明。"
       : "现有草稿已保留。";
@@ -458,7 +582,9 @@ async function generateDraft(initialStrategy, group) {
     const candidates = candidateCount
       ? " 在 " + candidateGroups.length + " 个插件中找到 " + candidateCount + " 个候选触发词，已在下拉列表中标记。"
       : "";
-    message(target + fallback + outcome + candidates + " 请预览后发布。", "success");
+    const added = detected ? " 识别到 " + detected + " 条配置指令和别名，已保留删除记录。"
+      : " 未识别到额外的配置指令或别名，请检查来源插件的公开范围和已加载的配置。";
+    message(target + fallback + outcome + added + candidates + " 请预览后发布。", "success");
   } catch (error) {
     message(error.message || "生成失败。已生成的草稿仍保留。", "error");
   } finally {
@@ -485,6 +611,8 @@ form.addEventListener("submit", async event => {
       revision: data.revision,
       draft: {
         title: title.value, provider_id: provider.value, model_timeout_seconds: Number(modelTimeout.value),
+        generated_commands: Object.fromEntries(Object.entries(configured).filter(([, rows]) => rows.length)),
+        deleted_commands: [...deleted],
         require_wake_prefix: requirePrefix.checked,
         list_triggers: triggerWords(listTrigger), image_output: imageOutput.checked,
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,

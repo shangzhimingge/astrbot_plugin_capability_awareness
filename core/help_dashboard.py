@@ -6,12 +6,13 @@ import re
 from collections.abc import Mapping
 from uuid import uuid4
 
-from .config import VERSION
+from .config import PLUGIN_NAME, VERSION
 from .dashboard import DashboardError, revision
 from .help_candidates import command_candidates, configured_commands
 from .help_pages import (
     FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, MODEL_TIMEOUT_RANGE, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
-    group_name, help_note, read_help, short_name, trigger_words, usage_notes, valid_model_timeout,
+    deleted_commands, generated_commands, group_name, help_note, read_help, short_name, trigger_words,
+    usage_notes, valid_model_timeout,
 )
 from .sanitizer import reviewed_text
 
@@ -157,6 +158,19 @@ class HelpDashboard:
             group["source"] for group in groups if any(entry["kind"] == "plugin" for entry in group["entries"])
         }
         draft["usage_notes"] = {source: value for source, value in draft["usage_notes"].items() if source in usage_sources}
+        commands = {entry["id"] for group in groups for entry in group["entries"]
+                    if entry["kind"] in ("command", "command_group")}
+        draft["generated_commands"] = {
+            source: visible for source, rows in draft["generated_commands"].items()
+            if (visible := [row for row in rows if (
+                f"command:{source}:{row['target']}" in commands if row["target"] else source in usage_sources
+            )])
+        }
+        commands.update(
+            f"configured:{source}:{row['text']}"
+            for source, rows in draft["generated_commands"].items() for row in rows
+        )
+        draft["deleted_commands"] = [key for key in draft["deleted_commands"] if key in commands]
         limit = self.plugin.settings.max_description_chars
         return {
             "version": VERSION,
@@ -267,7 +281,7 @@ class HelpDashboard:
             raise DashboardError("生成进度已失效，请重新开始。")
 
         batch = entries[offset:offset + BATCH_SIZES[strategy]]
-        listener_candidates = await self._add_documentation(batch, groups)
+        listener_candidates, generated = await self._add_documentation(batch, groups)
         output, mode = None, "local"
         if strategy != "local":
             output, mode = await self._model_draft(provider_id, batch, timeout)
@@ -283,6 +297,7 @@ class HelpDashboard:
             "descriptions": notes,
             "labels": labels,
             "listener_candidates": listener_candidates,
+            "generated_commands": generated,
             "mode": mode,
             "next_strategy": next_strategy,
             "processed": next_offset,
@@ -323,7 +338,7 @@ class HelpDashboard:
         except Exception:
             self.plugin._debug("help source registry")
             command_index, listener_index, custom_index, registered = {}, {}, {}, None
-        candidates = {}
+        candidates, generated = {}, {}
         for source in dict.fromkeys(item["source"] for item in batch):
             plugin = by_name.get(source)
             if not plugin or not plugin.active:
@@ -331,7 +346,10 @@ class HelpDashboard:
             rows = [item for item in batch if item["source"] == source]
             commands = {item["name"] for item in rows if item["kind"] in ("command", "command_group")}
             include_overview = any(item["kind"] == "plugin" for item in rows)
-            if not commands and not include_overview:
+            # Collect aliases once per plugin, including command-only publication and
+            # batches where the first row is a tool and commands follow later.
+            first = any("public_features" in item for item in rows)
+            if not commands and not include_overview and not first:
                 continue
             module = plugin.metadata.module_path
             handlers = {
@@ -340,11 +358,14 @@ class HelpDashboard:
             listeners = listener_index.get(module, {}) if include_overview else {}
             custom_handlers = custom_index.get(module, {}) if include_overview else {}
             prefixes, configured = {}, []
-            if include_overview and registered is not None:
+            if first and registered is not None and source != PLUGIN_NAME:
                 try:
                     prefixes, configured = configured_commands(plugin.metadata)
                 except Exception:
                     self.plugin._debug("help command settings")
+                else:
+                    # An empty successful scan clears stale entries on regeneration.
+                    generated[source] = []
             try:
                 evidence, triggers = await adapter.help_source(
                     plugin.metadata, set(handlers.values()), listeners, custom_handlers, prefixes,
@@ -379,7 +400,7 @@ class HelpDashboard:
                         trigger_names.add(name)
                 except Exception:
                     self.plugin._debug("help command candidates")
-            if include_overview and registered is not None:
+            if source in generated:
                 # Use the entire published group, even if the model batch ends midway.
                 public = {
                     entry["name"] for group in groups if group["source"] == source
@@ -397,13 +418,21 @@ class HelpDashboard:
                     configured, active_prefixes, examples, registered.get(module, {}), public, scope,
                 )
                 seen = {item["text"].casefold() for item in triggers}
+                added = set()
                 for item in extra:
                     key = item["text"].casefold()
-                    if key not in seen:
+                    target = item.get("target", "")
+                    if (item["match"] != "配置前缀示例" and (include_overview or target)
+                            and key not in added and len(added) < 100):
+                        # Alias visibility follows its registered command in each session.
+                        generated[source].append({
+                            "text": item["text"], "scope": "all" if target else item["scope"],
+                            "target": target, "description": help_note(item.get("description", "")),
+                        })
+                        added.add(key)
+                    if include_overview and key not in seen and len(triggers) < CANDIDATE_LIMIT:
                         triggers.append(item)
                         seen.add(key)
-                    if len(triggers) >= CANDIDATE_LIMIT:
-                        break
             if triggers:
                 candidates[source] = triggers[:CANDIDATE_LIMIT]
             for item in rows:
@@ -420,7 +449,7 @@ class HelpDashboard:
                     item["message_types"] = message_types
                 if source_usage:
                     item["source_usage"] = source_usage
-        return candidates
+        return candidates, generated
 
     async def publish(self, payload):
         if not isinstance(payload, dict) or set(payload) != {"revision", "draft"}:
@@ -433,7 +462,9 @@ class HelpDashboard:
             else ("list_trigger", "help_trigger")
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
-        if not required <= draft.keys() <= required | {"labels", "usage_notes", "model_timeout_seconds", "image_output", "require_wake_prefix"}:
+        optional = {"labels", "usage_notes", "model_timeout_seconds", "image_output", "require_wake_prefix",
+                    "generated_commands", "deleted_commands"}
+        if not required <= draft.keys() <= required | optional:
             raise DashboardError("帮助草稿格式无效。")
 
         if "image_output" in draft and type(draft["image_output"]) is not bool:
@@ -499,6 +530,21 @@ class HelpDashboard:
         if usage is None or usage.keys() - usage_sources:
             raise DashboardError("补充用法无效。请为公开简介的插件每行填写触发词，或填写「触发词 — 说明」。")
 
+        additions = generated_commands(draft.get("generated_commands", data["draft"]["generated_commands"]))
+        removed = deleted_commands(draft.get("deleted_commands", data["draft"]["deleted_commands"]))
+        if additions is None or removed is None:
+            raise DashboardError("生成指令或删除记录格式无效，请核对后再发布。")
+        allowed = {entry["id"] for group in data["groups"] for entry in group["entries"]
+                   if entry["kind"] in ("command", "command_group")}
+        for source, rows in additions.items():
+            for row in rows:
+                target = row["target"]
+                if (target and f"command:{source}:{target}" not in allowed) or (not target and source not in usage_sources):
+                    raise DashboardError("生成指令的来源或关联命令未公开，请重新生成。")
+                allowed.add(f"configured:{source}:{row['text']}")
+        if set(removed) - allowed:
+            raise DashboardError("删除记录包含过期或非指令条目，请重新读取。")
+
         config = self.plugin.config
         if self.plugin._closed or not callable(getattr(config, "save_config", None)):
             raise DashboardError("插件配置暂不可写，请重载后再试。", 503)
@@ -511,6 +557,7 @@ class HelpDashboard:
                 "published": True, "title": title, "provider_id": provider_id, "model_timeout_seconds": timeout,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
                 "descriptions": notes, "labels": names, "usage_notes": usage, "image_output": image_output,
+                "generated_commands": additions, "deleted_commands": removed,
             }})
         except Exception as exc:
             for key, value in previous.items():
