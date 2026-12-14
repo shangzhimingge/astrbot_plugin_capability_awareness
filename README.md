@@ -1,7 +1,7 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/shangzhimingge/astrbot_plugin_capability_awareness/38fafe45a477186d76edc3b03026c196468a369a/logo.png" width="156" alt="Bot 能力认知 Logo，头戴金色光环、抱着能力手册的青发 Q 版小助手" />
   <h1>Bot 能力认知</h1>
-  <p><strong>一键生成插件功能列表和指令帮助，让 AstrBot 根据当前会话的可用能力回答「你会什么？」</strong></p>
+  <p><strong>「你会什么？」让 AstrBot 按当前会话的可用能力回答。支持一键生成插件功能列表和指令帮助。</strong></p>
   <p>
     <a href="https://github.com/shangzhimingge/astrbot_plugin_capability_awareness"><img src="https://img.shields.io/badge/version-v1.15.0-blue.svg" alt="Version v1.15.0" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License" /></a>

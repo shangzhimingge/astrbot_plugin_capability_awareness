@@ -35,7 +35,7 @@ class HelpTriggerFilter(filter.CustomFilter):
 @register(
     PLUGIN_NAME,
     "shangzhimingge",
-    "一键生成插件功能列表和指令帮助，按需查询当前会话可用的插件、工具、命令和手动添加的后台能力。",
+    "按需查询 AstrBot 当前会话的插件、工具、命令和后台能力，支持一键生成插件功能列表和指令帮助。",
     VERSION,
 )
 class CapabilityAwareness(Star):
