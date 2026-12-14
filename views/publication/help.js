@@ -1,8 +1,9 @@
-import {buildCommandView, commandId, commandKinds, displayCommand, previewCommand} from "./command-layout.js?v=1.13.0";
-import {createModelPicker} from "./model-picker.js?v=1.13.0";
+import {cancelCommandDrag, startCommandDrag} from "./command-drag.js?v=1.14.0";
+import {buildCommandView, commandId, commandKinds, displayCommand, moveCommand, previewCommand} from "./command-layout.js?v=1.14.0";
+import {createModelPicker} from "./model-picker.js?v=1.14.0";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.13.0";
+const EDITOR_VERSION = "v1.14.0";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -192,6 +193,7 @@ function renderPreview() {
 }
 
 function renderEditor() {
+  cancelCommandDrag();
   const group = data.groups[Number(draftSelect.value)];
   displayName.value = group && Object.hasOwn(names, group.source) ? names[group.source] : "";
   displayName.placeholder = group?.display_name || "";
@@ -319,7 +321,6 @@ function commandCard(group, all, entry, siblings, targets, parents) {
   const heading = document.createElement("span");
   const kind = entry.row ? (entry.row.target ? "别名" : "配置触发词") : labelFor(entry);
   heading.textContent = kind + " · " + entry.name + (entry.row?.scope === "group" ? "（仅群聊）" : "");
-  header.append(heading);
 
   function save(rebuild, action) {
     layout[group.source] = all.map(item => item.settings);
@@ -332,19 +333,37 @@ function commandCard(group, all, entry, siblings, targets, parents) {
     moved?.scrollIntoView({block: "nearest"});
   }
 
+  const position = siblings.indexOf(entry);
+  function move(to, action) {
+    moveCommand(all, siblings, position, to);
+    save(true, action);
+  }
+
+  const grip = document.createElement("span");
+  grip.className = "command-grip";
+  grip.setAttribute("aria-hidden", "true");
+  if (siblings.length > 1) {
+    grip.title = entry.merge ? "拖拽调整同组别名顺序" : "拖拽调整指令顺序";
+    grip.addEventListener("pointerdown", event => {
+      if (!busy) startCommandDrag(event, get("help-draft-entries"), siblings, position,
+        displayCommand(entry), to => move(to, "拖拽"));
+    });
+  } else {
+    grip.hidden = true;
+  }
+  const caption = document.createElement("div");
+  caption.className = "command-caption";
+  caption.append(grip, heading);
+  header.append(caption);
+
   const actions = document.createElement("div");
   actions.className = "command-buttons";
-  const position = siblings.indexOf(entry);
-  for (const [label, delta] of [["上移", -1], ["下移", 1]]) {
-    const neighbor = siblings[position + delta];
-    const button = actionButton(label, () => {
-      const a = all.indexOf(entry), b = all.indexOf(neighbor);
-      [all[a], all[b]] = [all[b], all[a]];
-      save(true, label);
-    });
+  const destinations = [["置顶", 0], ["上移", position - 1], ["下移", position + 1], ["置底", siblings.length - 1]];
+  for (const [label, to] of destinations) {
+    const button = actionButton(label, () => move(to, label));
     button.dataset.move = label;
     button.setAttribute("aria-label", label + " " + entry.name);
-    if (!neighbor) {
+    if (!siblings[to] || to === position) {
       button.dataset.locked = "true";
       button.disabled = true;
     }
@@ -457,6 +476,7 @@ function updateUsage() {
 }
 
 function setBusy(active) {
+  if (active) cancelCommandDrag();
   busy = active;
   for (const field of [...fields, draftSelect, previewSelect, usageScope, get("help-refresh"), get("help-retry")]) {
     field.disabled = active;

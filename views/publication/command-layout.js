@@ -50,3 +50,16 @@ export function previewCommand(entry) {
   const names = [entry, ...entry.aliases].map(displayCommand);
   return {...entry, name: [...new Set(names)].join(" / ")};
 }
+
+// Rotate only visible sibling slots. Other groups, deleted commands and
+// detached aliases retain their saved positions and all original IDs.
+export function moveCommand(all, siblings, from, to) {
+  if (from === to || !siblings[from] || !siblings[to]) return;
+  const ordered = siblings.slice();
+  ordered.splice(to, 0, ...ordered.splice(from, 1));
+  const members = new Set(siblings);
+  let next = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (members.has(all[i])) all[i] = ordered[next++];
+  }
+}

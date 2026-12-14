@@ -208,7 +208,19 @@ tbody tr:last-child td { border-bottom: 0; }
 .command-heading, .command-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .command-heading { justify-content: space-between; }
 .command-heading span { color: var(--muted); font-size: .82rem; }
-.command-buttons { display: flex; gap: 5px; }
+.command-caption { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.command-grip { flex: 0 0 32px; height: 36px; margin-left: -6px; border-radius: 9px; cursor: grab; user-select: none; touch-action: none; display: grid; place-items: center; }
+.command-grip::before { content: ""; width: 14px; height: 21px; background: radial-gradient(circle, currentColor 1.65px, transparent 1.9px) 0 0 / 7px 7px; }
+.command-grip:hover, .command-grip:active { background: var(--accent-container); color: var(--on-accent-container); }
+.command-grip:active { cursor: grabbing; }
+.command-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.command-heading .command-buttons button { padding-inline: 9px; }
+#help-draft-entries .drag-source { border-color: var(--accent); background: var(--accent-container); }
+.command-drag-badge { position: fixed; pointer-events: none; z-index: 8; color: var(--accent-text); background: var(--accent); padding: 6px 12px; border-radius: 10px; box-shadow: var(--popup-shadow); font-size: .85rem; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.insert-before, .insert-after { position: relative; }
+.insert-before::before, .insert-after::after { content: ""; position: absolute; inset-inline: 0; height: 3px; border-radius: 3px; background: var(--accent); }
+.insert-before::before { top: -7px; }
+.insert-after::after { bottom: -7px; }
 .command-fields { display: flex; gap: 8px; flex-wrap: wrap; }
 .command-fields input, .command-fields select { min-width: 0; flex: 1 1 135px; width: 100%; min-height: 38px; padding-block: 6px; }
 .command-fields select { color: var(--accent); font-size: .85rem; }
@@ -218,7 +230,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .command-heading .delete-action, #help-usage-actions button { color: var(--error); background: var(--error-bg); }
 #help-removed { margin-block: 12px; }
 #help-removed summary { cursor: pointer; font-weight: 600; }
-#help-draft-entries { margin-bottom: 14px; display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; max-height: 38rem; overflow: auto; padding: 4px; }
+#help-draft-entries { margin-bottom: 14px; display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; max-height: 38rem; overflow: auto; padding: 7px 4px; }
 .help-entry { display: grid; min-width: 0; gap: 7px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); overflow-wrap: anywhere; font-size: .88rem; font-weight: 620; }
 .help-note { font-size: .9rem; }
 textarea.help-note { min-height: 68px; }
@@ -282,6 +294,8 @@ textarea.help-note { min-height: 68px; }
   .help-content { padding: 16px; }
   #help-preview { max-height: 22rem; padding: 14px; }
   #help-draft-entries { max-height: 35rem; }
+  .command-buttons { width: 100%; }
+  .command-heading .command-buttons button { flex: 1; padding-inline: 3px; min-height: 36px; }
   .help-draft-actions button { width: 100%; }
   .help-fields .image-output-option small { flex-basis: 100%; margin-inline-start: 31px; }
   .help-actionbar .actions { display: grid; grid-template-columns: 1fr 1fr; }
