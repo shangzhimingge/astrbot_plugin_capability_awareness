@@ -127,6 +127,16 @@ class Plugin:
             _, candidates = source_help.plugin_source_evidence(
                 tmp, "meme", "plugins.meme.main", set(), {"listen": "all"},
             )
+            _, custom = source_help.plugin_source_evidence(
+                tmp, "meme", "plugins.meme.main", set(), {"listen": "all"},
+                prefixes={"command_prefix": ("!", "表情")},
+            )
+            self.assertEqual(custom[0]["variants"], ["!表情列表", "表情 表情列表"])
+            _, cleared = source_help.plugin_source_evidence(
+                tmp, "meme", "plugins.meme.main", set(), {"listen": "all"},
+                prefixes={"command_prefix": ()},
+            )
+            self.assertFalse(cleared)
         self.assertEqual(candidates, [{
             "text": "-表情列表", "match": "默认前缀示例",
             "condition": "实际前缀与可用性由插件配置决定", "scope": "all",

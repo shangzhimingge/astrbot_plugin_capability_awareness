@@ -22,8 +22,9 @@ except ImportError:  # AstrBot 4.29 stores the settings in legacy preferences.
     resource_settings = None
 
 from .commands import command_nodes
+from .help_candidates import public_trigger
 from .permissions import Access
-from .readme import plugin_help_evidence, plugin_readme, plugin_root_command_candidates
+from .readme import plugin_help_evidence, plugin_inline_examples, plugin_readme, plugin_root_command_candidates
 from .source_help import plugin_source_evidence
 
 _REQUEST_KEY = "_capability_awareness_request"
@@ -83,7 +84,19 @@ class AstrBotAdapter:
         commands = defaultdict(dict)
         listeners = defaultdict(dict)
         custom_handlers = defaultdict(dict)
-        for handler, name, _, state, permission, _ in command_nodes(self, access):
+        registered = defaultdict(dict)
+        for handler, name, is_group, state, permission, segments in command_nodes(self, access):
+            kind = self.group_type if is_group else self.command_type
+            node = next((f for f in handler.event_filters if type(f) is kind), None)
+            aliases = getattr(node, "alias", None)
+            paths = set()
+            if isinstance(aliases, (set, frozenset, list, tuple)) and len(aliases) <= 128:
+                for alias in aliases:
+                    if public_trigger(alias):
+                        path = " ".join([*reversed(segments[1:]), alias])
+                        if public_trigger(path):
+                            paths.add(path)
+            registered[handler.handler_module_path][name] = sorted(paths)
             handler_name = getattr(handler, "handler_name", None)
             if type(handler_name) is str and state == "available" and permission == "member":
                 commands[handler.handler_module_path][name] = handler_name
@@ -113,15 +126,19 @@ class AstrBotAdapter:
                         custom_handlers[handler.handler_module_path][handler.handler_name] = filter_class.__name__
             except Exception:
                 self.debug("source help handler")
-        return commands, listeners, custom_handlers
+        return commands, listeners, custom_handlers, registered
 
-    async def help_source(self, metadata, command_handlers, listeners, custom_handlers=None):
+    async def inline_examples(self, metadata):
+        base, directory = self._documentation_root(metadata)
+        return await asyncio.to_thread(plugin_inline_examples, base, directory) if directory else {}
+
+    async def help_source(self, metadata, command_handlers, listeners, custom_handlers=None, prefixes=None):
         base, directory = self._documentation_root(metadata)
         custom_handlers = custom_handlers or {}
         if not directory or not (command_handlers or listeners or custom_handlers):
             return {}, []
         return await asyncio.to_thread(
-            plugin_source_evidence, base, directory, metadata.module_path, set(command_handlers), listeners, custom_handlers,
+            plugin_source_evidence, base, directory, metadata.module_path, set(command_handlers), listeners, custom_handlers, prefixes,
         )
 
     async def help_command_candidates(self, metadata, roots):

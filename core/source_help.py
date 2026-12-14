@@ -5,6 +5,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from .help_candidates import prefixed, public_trigger
 from .readme import safe_command_phrase
 from .sanitizer import command_path, is_management, reviewed_text
 
@@ -167,7 +168,7 @@ def _self_attribute(node):
     return ""
 
 
-def _prefix_candidates(function, initializer, event_name):
+def _prefix_candidates(function, initializer, event_name, configured):
     if initializer is None:
         return {}
     prefixes, mappings = {}, {}
@@ -183,9 +184,10 @@ def _prefix_candidates(function, initializer, event_name):
         elif (
             isinstance(value, ast.Call) and _call_name(value.func) == "get"
             and len(value.args) == 2 and all(isinstance(item, ast.Constant) for item in value.args)
-            and value.args[0].value in ("command_prefix", "prefix") and value.args[1].value in ("-", "/")
+            and value.args[0].value in ("command_prefix", "cmd_prefix", "prefix")
+            and value.args[1].value in ("-", "/", ".", "。", "!", "！", "#")
         ):
-            prefixes[field] = value.args[1].value
+            prefixes[field] = (value.args[0].value, value.args[1].value)
     if not (prefixes and mappings):
         return {}
 
@@ -215,11 +217,20 @@ def _prefix_candidates(function, initializer, event_name):
             continue
         for key in mapping.keys:
             if isinstance(key, ast.Constant) and _public_label(key.value):
-                text = proven_prefix + key.value
-                results[text] = {
-                    "text": text, "match": "默认前缀示例",
-                    "condition": "实际前缀与可用性由插件配置决定",
-                }
+                setting, default = proven_prefix
+                if setting in configured:
+                    variants = [text for p in configured[setting] if (text := public_trigger(prefixed(p, key.value)))]
+                    if variants:
+                        results[variants[0]] = {
+                            "text": variants[0], "match": "配置前缀示例",
+                            **({"variants": variants} if len(variants) > 1 else {}),
+                        }
+                else:
+                    text = default + key.value
+                    results[text] = {
+                        "text": text, "match": "默认前缀示例",
+                        "condition": "实际前缀与可用性由插件配置决定",
+                    }
     return results
 
 
@@ -355,7 +366,7 @@ def _custom_root(function, module, filter_name):
     return next(iter(roots)) if len(roots) == 1 else ""
 
 
-def _listener_candidates(function, initializer):
+def _listener_candidates(function, initializer, prefixes):
     args = (*function.args.posonlyargs, *function.args.args)
     if len(args) < 2 or args[0].arg != "self":
         return {}
@@ -383,7 +394,7 @@ def _listener_candidates(function, initializer):
                             row["condition"] = "含权限条件，需核对"
                         results.setdefault(raw, row)
             branch = branch.orelse[0] if len(branch.orelse) == 1 else None
-    return results | _prefix_candidates(function, initializer, event_name)
+    return results | _prefix_candidates(function, initializer, event_name, prefixes)
 
 
 @lru_cache(maxsize=8)
@@ -395,9 +406,9 @@ def _parse(path, modified_ns, size):
     return ast.parse(content)
 
 
-def plugin_source_evidence(base, directory, module, commands, listeners, custom_handlers=None):
+def plugin_source_evidence(base, directory, module, commands, listeners, custom_handlers=None, prefixes=None):
     """Return only vetted docstrings and semantic cues, never raw Python."""
-    if type(directory) is not str or not directory or not directory.isidentifier() or type(module) is not str:
+    if type(directory) is not str or not directory or not re.fullmatch(r"[\w-]+", directory) or type(module) is not str:
         return {}, []
     parts = module.split(".")
     if directory not in parts:
@@ -441,7 +452,7 @@ def plugin_source_evidence(base, directory, module, commands, listeners, custom_
         if name in commands:
             found[name] = _handler_evidence(function, siblings)
         if name in listeners:
-            for text, row in _listener_candidates(function, siblings.get("__init__")).items():
+            for text, row in _listener_candidates(function, siblings.get("__init__"), prefixes or {}).items():
                 suggestions[text] = {**row, "scope": listeners[name]}
         if name in custom_handlers:
             root = _custom_root(function, tree, custom_handlers[name])

@@ -15,7 +15,7 @@ from .core.config import PLUGIN_NAME, VERSION, Settings
 from .core.dashboard import DashboardError, dashboard_snapshot, update_dashboard_config
 from .core.help_dashboard import HelpDashboard
 from .core.help_image import render_help_png
-from .core.help_pages import HelpPage, help_page, read_help, trigger_match
+from .core.help_pages import HelpPage, event_trigger, help_page, read_help
 from .core.service import Catalog
 from .tools.capability_details import capability_details
 from .tools.list_capabilities import list_capabilities
@@ -29,7 +29,7 @@ class HelpTriggerFilter(filter.CustomFilter):
             return False
         if not plugin.settings.allow_public_query and not (event.is_admin() and event.is_private_chat()):
             return False
-        return trigger_match(event.get_message_str(), plugin._help) is not None
+        return event_trigger(event, plugin._help, cfg) is not None
 
 
 @register(PLUGIN_NAME, "shangzhimingge", "按需查询当前会话的 Bot 能力。", VERSION)
@@ -110,16 +110,23 @@ class CapabilityAwareness(Star):
     @filter.custom_filter(HelpTriggerFilter, priority=100)
     async def send_public_help(self, event: AstrMessageEvent):
         draft = self._help
-        match = trigger_match(event.get_message_str(), draft)
-        if not match or self._closed:
+        if self._closed or not draft["published"]:
             return
+        try:
+            cfg = self.context.get_config(event.unified_msg_origin)
+        except Exception:
+            cfg = None
+        result = event_trigger(event, draft, cfg)
+        if not result:
+            return
+        match, prefix = result
         catalog = self.catalog
         groups = await catalog.help_groups(event)
         if groups is None or draft is not self._help or self._closed:
             return
         page = help_page(
             groups, draft, match, catalog.settings.max_description_chars, group_chat=bool(event.get_group_id()),
-            image_mode=draft.get("image_output") is True,
+            image_mode=draft.get("image_output") is True, wake_prefix=prefix,
         )
         text = page.text if isinstance(page, HelpPage) else page
         image = None
@@ -139,7 +146,7 @@ class CapabilityAwareness(Star):
                 return
             fresh_page = help_page(
                 current_groups, draft, match, catalog.settings.max_description_chars,
-                group_chat=bool(event.get_group_id()), image_mode=True,
+                group_chat=bool(event.get_group_id()), image_mode=True, wake_prefix=prefix,
             )
             if isinstance(fresh_page, HelpPage):
                 text = fresh_page.text

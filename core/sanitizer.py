@@ -48,6 +48,20 @@ def command_path(value):
     return "" if _SECRET.search(value) or _OPAQUE.search(value) else value
 
 
+# Only help examples may carry punctuation. Registry identifiers stay strict.
+USAGE_PREFIXES = "/.。!！#＃~～"
+
+
+def usage_trigger(value):
+    if type(value) is not str:
+        return ""
+    marker = value[:1] if value.startswith(tuple(USAGE_PREFIXES)) else ""
+    name = command_path(" ".join(value[len(marker):].split()))
+    if not name or is_management(name):
+        return ""
+    return marker + name
+
+
 def version(value):
     return value if type(value) is str and _VERSION.fullmatch(value) else ""
 

@@ -1,4 +1,10 @@
 {
+  "require_wake_prefix": {
+    "type": "bool",
+    "description": "群聊列表与帮助需要唤醒前缀",
+    "hint": "默认群聊需使用 AstrBot 唤醒前缀或 @ 机器人，私聊可直接发送。关闭后群聊也接受裸触发词。",
+    "default": true
+  },
   "allow_public_query": {
     "type": "bool",
     "description": "允许普通用户查询已公开能力",

@@ -129,7 +129,7 @@ def extract_readme(text):
         if _SETEXT.fullmatch(line) or (index > 50 and not in_overview):
             continue
         value = clean_line(line.lstrip("-*• "))
-        if value and (title or in_overview or index <= 12):
+        if value and not re.match(r"^(?:当前|最新)?版本[：: ]", value) and (title or in_overview or index <= 12):
             overview.append(value)
         if len(overview) == 4:
             break
@@ -201,7 +201,8 @@ def documented_commands(text, commands):
             raw_name = label.replace(chr(96), "").replace("**", "").strip()
             if config_level is not None and not raw_name.startswith("/"):
                 continue
-            path = command_path(" ".join(_USAGE_ARGUMENT.sub("", raw_name.lstrip("/")).split()))
+            raw_name = raw_name.removeprefix(".") if raw_name.startswith(".") else raw_name.lstrip("/")
+            path = command_path(" ".join(_USAGE_ARGUMENT.sub("", raw_name).split()))
             if name := names.get(path.casefold()):
                 matches.append(name)
         if matches:
@@ -330,6 +331,99 @@ def plugin_readme(base, directory):
     return (), ()
 
 
+def _bundled_help(base, directory):
+    """Read only literal help lines in the shipped output.help section, never live YAML."""
+    for text in _plugin_documents(base, directory, ("component/config.default.yaml",)):
+        output = help_section = page = False
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line.startswith(" "):
+                output = line.rstrip() == "output:"
+                help_section = page = False
+            elif output and not line.startswith("    "):
+                help_section = line.rstrip() == "  help:"
+                page = False
+            elif help_section and not line.startswith("      "):
+                heading = re.fullmatch(r"    (\w+): \|[-+]?", line)
+                page = bool(heading and not is_management(heading[1]) and not _RESTRICTED_USAGE.search(heading[1]))
+            elif page and len(line) <= 512 and " : " in line:
+                labels, detail = line.strip().split(" : ", 1)
+                if _RESTRICTED_USAGE.search(line):
+                    continue
+                # Keep a complete purpose, not a second example with a stale prefix.
+                detail = re.split(r"[。；]|，例如|，也可", detail, 1)[0]
+                note = safe_command_phrase(detail)
+                if not note or is_management(note) or re.search(r"[.!。！]\w", note):
+                    continue
+                for label in labels.split(" / "):
+                    if label.startswith("."):
+                        name = command_path(_USAGE_ARGUMENT.sub("", label[1:]).strip())
+                        if name and not is_management(name):
+                            args = re.findall(r"<([\w ]{1,12})>", label)
+                            params = safe_command_phrase("参数：" + "、".join(args)) if args else ""
+                            yield name, (params + "；" if params else "") + note
+
+
+_CONTROL_COMMAND = re.compile(r"^bot(?: |$)|(?:^| )(?:del|delete|quit|clear|off|on)(?: |$)", re.I)
+
+
+def plugin_inline_examples(base, directory):
+    """Sample user examples from quick-start sections of prefix-driven listeners."""
+    examples = {}
+    notes = {}
+    for name, note in _bundled_help(base, directory):
+        notes.setdefault(name, note)
+    for text in _plugin_documents(base, directory, _READMES):
+        section = None
+        blocked = None
+        fence = ""
+        for row in re.sub(r"<!--.*?(?:-->|$)", "", text, flags=re.S).splitlines()[:800]:
+            line = row.strip()
+            if line.startswith((chr(96) * 3, "~~~")):
+                fence = "" if fence else line[3:].strip().lower() or "plain"
+                continue
+            if not fence and (heading := _HEADING.match(line)):
+                level = len(heading[1])
+                if blocked and level > blocked:
+                    continue
+                blocked = level if (
+                    _RESTRICTED_SECTION.match(heading[2]) or _RESTRICTED_USAGE.search(heading[2])
+                    or re.search("群组控制|群控|运维|调试", heading[2])
+                ) else None
+                if section and level <= section:
+                    section = None
+                if not blocked and re.fullmatch(r"(?:快速)?(?:使用示例|使用方法|用法|命令示例|指令示例|指令|命令)|usage|examples?", heading[2], re.I):
+                    section = level
+                continue
+            if not section or blocked or _RESTRICTED_USAGE.search(line) or len(line) > 512:
+                continue
+            if fence and fence not in ("text", "plaintext", "plain"):
+                continue
+            for label in ([line] if fence else _CODE_SPAN.findall(line)):
+                if not label.startswith((".", "。", "!", "！", "#")):
+                    continue
+                name = command_path(_USAGE_ARGUMENT.sub("", label[1:]).strip())
+                if not name or is_management(name) or _CONTROL_COMMAND.search(name):
+                    continue
+                # Prefer the longest documented stem for compact expressions like .ra侦查50.
+                stem = max((key for key in notes if name.startswith(key) and (
+                    name == key or name[len(key)] == " " or not name[len(key)].isascii() or name[len(key)].isdigit()
+                )), key=len, default="")
+                examples.setdefault(name, notes.get(stem, ""))
+        if examples:
+            break
+    # A long help index should not crowd out the actual command families.
+    families = {}
+    for name, note in notes.items():
+        root = name.split()[0]
+        if not _CONTROL_COMMAND.search(name):
+            families.setdefault(root, (name, note))
+    for name, note in families.values():
+        examples.setdefault(name, note)
+    return examples
+
+
 def plugin_help_evidence(base, directory, commands, include_overview):
     overview = ()
     if include_overview:
@@ -341,6 +435,10 @@ def plugin_help_evidence(base, directory, commands, include_overview):
             descriptions.update(documented_commands(text, missing))
             if descriptions.keys() >= commands:
                 break
+        if not descriptions.keys() >= commands:
+            for name, note in _bundled_help(base, directory):
+                if name in commands:
+                    descriptions.setdefault(name, note)
     return overview, descriptions
 
 

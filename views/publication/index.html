@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>能力公开管理</title>
-  <link rel="stylesheet" href="./style.css?v=1.11.0">
-  <script type="module" src="./app.js?v=1.11.0"></script>
-  <script type="module" src="./help.js?v=1.11.0"></script>
+  <link rel="stylesheet" href="./style.css?v=1.12.0">
+  <script type="module" src="./app.js?v=1.12.0"></script>
+  <script type="module" src="./help.js?v=1.12.0"></script>
 </head>
 <body>
   <main class="layout">
@@ -143,9 +143,10 @@
                 <label>指令帮助触发词
                   <textarea id="help-page-trigger" rows="3" maxlength="980" aria-describedby="help-trigger-format" required></textarea>
                 </label>
+                <label class="image-output-option"><input id="help-require-prefix" type="checkbox" checked> 群聊需要唤醒前缀 <small>也可 @ 机器人，私聊可直接发送。关闭后群聊也接受裸触发词。</small></label>
                 <label class="image-output-option"><input id="help-image-output" type="checkbox"> 图片输出 <small>启用后，聊天中的功能列表与插件帮助以图片卡片发送</small></label>
               </div>
-              <p id="help-trigger-format" class="help-example">每行一个触发词，也可用逗号或顿号分隔。两组可共用同一触发词。</p>
+              <p id="help-trigger-format" class="help-example">触发词不填前缀。每行一个，也可用逗号或顿号分隔。两组可共用同一触发词。</p>
               <p id="help-example" class="help-example"></p>
             </div>
           </div>
@@ -180,7 +181,7 @@
             <section id="help-listener-candidates" aria-labelledby="help-listener-title" hidden>
               <h3 id="help-listener-title">候选触发词</h3>
               <ul id="help-listener-list"></ul>
-              <p>核对触发词和权限后，加入用法草稿。</p>
+              <p>可切换候选的前缀写法。核对权限后加入用法，最多 20 行。</p>
             </section>
             <section id="help-usage-editor" hidden>
               <label class="preview-control">补充用法的展示范围

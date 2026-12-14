@@ -56,6 +56,7 @@ class HelpPageTests(unittest.TestCase):
         ])
         self.prefs.permissions["special_update"] = "admin"
         self.config = FakePluginConfig({
+            "require_wake_prefix": False,  # Existing bare-trigger scenarios.
             "public_entries": [f"plugin:{self.course.name}", f"command:{self.course.name}:*", f"tool:{self.course.name}:*"],
         })
         self.plugin = self.main.CapabilityAwareness(self.context, self.config)
@@ -569,6 +570,161 @@ class Plugin:
         self.assertNotIn("本周课表 —", result.text)
         snap = await self.snapshot()
         self.assertNotIn(f"command:{self.course.name}:本周课表", snap["draft"]["descriptions"])
+
+    @run_without_io
+    async def test_group_prefix_gate_private_mentions_and_saved_opt_out(self):
+        self.config.pop("require_wake_prefix")
+        self.plugin._apply_config()
+        snap = await self.snapshot()
+        self.assertIs(snap["draft"]["require_wake_prefix"], True)
+        self.assertEqual((await self.publish(snap, require_wake_prefix=0))[0], 400)
+        code, saved = await self.publish(snap, image_output=False)
+        self.assertEqual(code, 200)
+        self.assertTrue(self.config["require_wake_prefix"])
+        self.context.config["wake_prefix"] = ["/", "!", "!!"]
+        gate = self.decorators.message_filters["send_public_help"]
+
+        for group, text, awake, consumed, original, expect in (
+            (True, "虚断菜单", False, "", "", False),
+            (True, "虚断帮助 1", False, "", "", False),
+            (True, "虚断菜单 2", False, "", "", False),
+            (True, "虚断菜单", True, "", "", True),  # @ bot
+            (False, "虚断菜单", False, "", "", True),
+            (False, "虚断帮助 1", False, "", "", True),
+            (True, "虚断菜单", True, "!", "", True),
+            (True, "虚断菜单", True, "", "/虚断菜单", True),
+            (True, "!!虚断菜单", False, "", "", True),
+            (True, "?虚断菜单", False, "", "", False),
+            (True, "虚断菜单更多", True, "/", "", False),
+        ):
+            with self.subTest(text=text, group=group, awake=awake, consumed=consumed):
+                event = Event(group=group)
+                event.message_str = text
+                event.message_obj = SimpleNamespace(message_str=original or text)
+                event.is_at_or_wake_command = awake
+                event.is_wake = True  # Passive wake is insufficient.
+                if consumed:
+                    event.set_extra("_consumed_wake_prefix", consumed)
+                self.assertEqual(gate.filter(event, self.context.config), expect)
+                result = [r async for r in self.plugin.send_public_help(event)]
+                self.assertEqual(bool(result), expect)
+                self.assertEqual(event.is_stopped(), expect)
+                if expect and (consumed or original or text.startswith("!!")):
+                    self.assertIn((consumed or original[:1] or "!!") + "虚断帮助", result[0].text)
+                self.assertEqual(event.message_str, text)
+
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        event.is_at_or_wake_command = True
+        event.get_self_id = lambda: "42"
+        event.get_messages = lambda: [SimpleNamespace(qq="17")]
+        self.assertFalse(gate.filter(event, {"wake_prefix": [""]}))
+        event.get_messages = lambda: [SimpleNamespace(qq=42)]
+        self.assertTrue(gate.filter(event, {"wake_prefix": [""]}))
+
+        self.config.fail = True
+        self.assertEqual((await self.publish(saved, require_wake_prefix=False))[0], 500)
+        self.assertTrue(self.config["require_wake_prefix"])
+        self.config.fail = False
+        code, updated = await self.publish(saved, require_wake_prefix=False)
+        self.assertEqual(code, 200)
+        self.assertFalse(updated["draft"]["require_wake_prefix"])
+        self.assertEqual((await self.publish(updated))[0], 200)
+        self.assertFalse(self.config["require_wake_prefix"])
+        event = Event(group=True)
+        event.message_str = "虚断菜单"
+        self.assertTrue(gate.filter(event, self.context.config))
+        self.assertTrue([r async for r in self.plugin.send_public_help(event)])
+
+    @run_without_io
+    async def test_config_and_registry_aliases_are_review_only_and_filtered(self):
+        self.course.config = {
+            "command_aliases": {"本周课表": "查课、周课表", "维护课表": "不可见别名"},
+            "custom_commands": [{"command": "选课", "reply": "PRIVATE_REPLY"},
+                                {"trigger": "停用项", "enabled": False}],
+            "trigger_words": ["今日日程", "token", "admin only", "https://private.test", "123456789"],
+            "api_key": "DO_NOT_COPY", "output": {"command": "PRIVATE_TEMPLATE"},
+            "command_settings": {"search_command": "自选查询", "admin_cmd": "不可见"},
+            "trigger": {"publish_cron": "每周", "password": "不可见"},
+            "commands": {"查询学分": "PRIVATE_BODY"},
+        }
+        self.handlers[0].event_filters[0].alias.update({"周课表", "课表速览"})
+        self.handlers[1].event_filters[0].alias.add("维护别名")
+        self.other.config = {"commands": ["未公开入口"]}
+        snap = await self.snapshot()
+        for strategy in ("model", "local"):
+            self.main.request.payload = {
+                "revision": snap["revision"], "provider_id": "chat-test", "offset": 0, "strategy": strategy,
+            }
+            with patch.object(help_dashboard.asyncio, "timeout", no_io_timeout):
+                code, result = await self.plugin.generate_help()
+            self.assertEqual(code, 200)
+            rows = result["listener_candidates"][self.course.name]
+            self.assertCountEqual([row["text"] for row in rows], ["查课", "周课表", "选课", "今日日程", "课表速览", "自选查询", "查询学分"])
+            self.assertNotIn(self.other.name, result["listener_candidates"])
+            self.assertNotIn("查课", self.context.generation_calls[-1]["prompt"])
+            self.assertNotIn("DO_NOT_COPY", str(result) + str(self.context.generation_calls))
+        self.course.config["trigger_words"] = ["自定义最新"]
+        self.main.request.payload.update(source=self.course.name)
+        _, fresh = await self.plugin.generate_help()
+        self.assertIn("自定义最新", str(fresh))
+        self.assertNotIn("今日日程", str(fresh))
+        self.assertEqual(self.config.writes, 0)
+        self.config["public_entries"].remove(f"plugin:{self.course.name}")
+        self.plugin._apply_config()
+        self.main.request.payload.update(revision=(await self.snapshot())["revision"])
+        self.assertFalse((await self.plugin.generate_help())[1]["listener_candidates"])
+
+    @run_without_io
+    async def test_inline_dice_examples_use_live_prefixes_and_publish(self):
+        self.course.root_dir_name = self.course.name
+        self.course.config = {"command_prefixes": "骰子\n.\n！\n。\n/\n!\n.\nhttps://bad.example"}
+        listener = handler(self.course, EventMessageTypeFilter(MessageType.GROUP_MESSAGE))
+        listener.handler_name = "identify_command"
+        self.handlers.append(listener)
+
+        async def local_thread(operation, *args):
+            return operation(*args)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / self.course.name
+            (root / "component").mkdir(parents=True)
+            (root / "README.md").write_text(
+                "# TRPGdice-Complete\n**当前版本：v2.3.3**\n为 Astrbot 设计的 TRPG 骰子插件，提供掷骰。\n"
+                "### 快速使用示例\n#### 基本掷骰\n`.dicehelp`\n```text\n.r\n.ra侦查50\n.pc list\n```\n"
+                "```sh\n.runbad\n```\n#### 群组控制\n`.bot off`\n`.hidden`\n",
+                encoding="utf-8",
+            )
+            (root / "component" / "config.default.yaml").write_text(
+                "output:\n  help:\n    dice: |\n      .ra <技能> : 技能检定，例如 .ra侦查50。\n"
+                "      .r [骰式] : 投掷数值骰。\n      .bot quit : 管理员退群。\n"
+                "  setting:\n    token: |\n      .private : OTHER_DATA\n", encoding="utf-8",
+            )
+            (root / "component" / "config.yaml").write_text("output:\n  help:\n    dice: |\n      .bad : PRIVATE", encoding="utf-8")
+            adapter_globals = self.plugin._adapter.help_source.__func__.__globals__
+            with patch.dict(adapter_globals, {"get_astrbot_plugin_path": lambda: tmp}), patch.object(
+                help_dashboard.asyncio, "to_thread", local_thread,
+            ):
+                snap = await self.snapshot()
+                self.main.request.payload = {
+                    "revision": snap["revision"], "provider_id": "", "offset": 0,
+                    "source": self.course.name, "strategy": "local",
+                }
+                code, result = await self.plugin.generate_help()
+                self.assertEqual(code, 200)
+                rows = {row["text"]: row for row in result["listener_candidates"][self.course.name]}
+                self.assertEqual(set(rows), {"骰子 dicehelp", "骰子 r", "骰子 ra侦查50", "骰子 pc list", "骰子 ra"})
+                self.assertIn("技能检定", rows["骰子 ra侦查50"]["description"])
+                self.assertEqual(rows["骰子 r"]["variants"], ["骰子 r", ".r", "！r", "。r", "/r", "!r"])
+                self.course.config["command_prefixes"] = ""
+                self.assertFalse((await self.plugin.generate_help())[1]["listener_candidates"])
+                lines = ".r — 掷骰\n！ra侦查50\n。pc list\n骰子 dicehelp\n!r"
+                usage = {self.course.name: {"scope": "all", "text": lines}}
+                code, saved = await self.publish(snap, usage_notes=usage)
+                self.assertEqual(code, 200)
+                self.assertEqual(saved["draft"]["usage_notes"], usage)
+                for bad in ("../path", ".admin", "!token", "https://private.test", ".bot/foo"):
+                    self.assertIsNone(help_pages.usage_notes({self.course.name: {"scope": "all", "text": bad}}))
 
     @run_without_io
     async def test_publication_and_chat_trigger_recheck_session_permissions(self):

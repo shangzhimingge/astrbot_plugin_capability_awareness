@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from .config import VERSION
 from .dashboard import DashboardError, revision
+from .help_candidates import command_candidates, configured_commands
 from .help_pages import (
     FALLBACK_NAME, HELP_KEY, LABEL_LIMIT, MODEL_TIMEOUT_RANGE, TEXT_LIMIT, TRIGGER_LENGTH, TRIGGER_LIMIT,
     group_name, help_note, read_help, short_name, trigger_words, usage_notes, valid_model_timeout,
@@ -16,6 +17,7 @@ from .sanitizer import reviewed_text
 
 BATCH_SIZES = {"model": 10, "small": 4, "local": 20}
 BATCH_RESULT_LIMIT = 16
+CANDIDATE_LIMIT = 60
 SYSTEM_PROMPT = (
     "你是中文软件帮助文案编辑。输入是 AstrBot 已公开的能力条目数组，"
     "每条包含 slot、插件、名称、类别和元数据说明。documentation 是本条对应的本地文档摘录。"
@@ -265,7 +267,7 @@ class HelpDashboard:
             raise DashboardError("生成进度已失效，请重新开始。")
 
         batch = entries[offset:offset + BATCH_SIZES[strategy]]
-        listener_candidates = await self._add_documentation(batch)
+        listener_candidates = await self._add_documentation(batch, groups)
         output, mode = None, "local"
         if strategy != "local":
             output, mode = await self._model_draft(provider_id, batch, timeout)
@@ -313,14 +315,14 @@ class HelpDashboard:
             return None, "model_error"
         return getattr(response, "completion_text", None), "model"
 
-    async def _add_documentation(self, batch):
+    async def _add_documentation(self, batch, groups):
         by_name, _ = self.plugin.catalog.discovery.plugins()
         adapter = self.plugin._adapter
         try:
-            command_index, listener_index, custom_index = await adapter.help_source_index()
+            command_index, listener_index, custom_index, registered = await adapter.help_source_index()
         except Exception:
             self.plugin._debug("help source registry")
-            command_index, listener_index, custom_index = {}, {}, {}
+            command_index, listener_index, custom_index, registered = {}, {}, {}, None
         candidates = {}
         for source in dict.fromkeys(item["source"] for item in batch):
             plugin = by_name.get(source)
@@ -337,9 +339,15 @@ class HelpDashboard:
             }
             listeners = listener_index.get(module, {}) if include_overview else {}
             custom_handlers = custom_index.get(module, {}) if include_overview else {}
+            prefixes, configured = {}, []
+            if include_overview and registered is not None:
+                try:
+                    prefixes, configured = configured_commands(plugin.metadata)
+                except Exception:
+                    self.plugin._debug("help command settings")
             try:
                 evidence, triggers = await adapter.help_source(
-                    plugin.metadata, set(handlers.values()), listeners, custom_handlers,
+                    plugin.metadata, set(handlers.values()), listeners, custom_handlers, prefixes,
                 )
             except Exception:
                 self.plugin._debug("help source")
@@ -371,8 +379,33 @@ class HelpDashboard:
                         trigger_names.add(name)
                 except Exception:
                     self.plugin._debug("help command candidates")
+            if include_overview and registered is not None:
+                # Use the entire published group, even if the model batch ends midway.
+                public = {
+                    entry["name"] for group in groups if group["source"] == source
+                    for entry in group["entries"] if entry["kind"] in ("command", "command_group")
+                }
+                active_prefixes = next(iter(prefixes.values()), ())
+                examples = {}
+                if active_prefixes and listeners:
+                    try:
+                        examples = await adapter.inline_examples(plugin.metadata)
+                    except Exception:
+                        self.plugin._debug("help inline examples")
+                scope = "group" if "group" in listeners.values() else "all"
+                extra = command_candidates(
+                    configured, active_prefixes, examples, registered.get(module, {}), public, scope,
+                )
+                seen = {item["text"].casefold() for item in triggers}
+                for item in extra:
+                    key = item["text"].casefold()
+                    if key not in seen:
+                        triggers.append(item)
+                        seen.add(key)
+                    if len(triggers) >= CANDIDATE_LIMIT:
+                        break
             if triggers:
-                candidates[source] = triggers[:20]
+                candidates[source] = triggers[:CANDIDATE_LIMIT]
             for item in rows:
                 if item["kind"] == "plugin" and overview:
                     item["documentation"] = overview
@@ -400,11 +433,14 @@ class HelpDashboard:
             else ("list_trigger", "help_trigger")
         )
         required = {"title", "provider_id", "descriptions", list_key, help_key}
-        if not required <= draft.keys() <= required | {"labels", "usage_notes", "model_timeout_seconds", "image_output"}:
+        if not required <= draft.keys() <= required | {"labels", "usage_notes", "model_timeout_seconds", "image_output", "require_wake_prefix"}:
             raise DashboardError("帮助草稿格式无效。")
 
         if "image_output" in draft and type(draft["image_output"]) is not bool:
             raise DashboardError("图片输出选项必须为布尔值。")
+
+        if "require_wake_prefix" in draft and type(draft["require_wake_prefix"]) is not bool:
+            raise DashboardError("唤醒前缀选项必须为布尔值。")
 
         title = reviewed_text(draft["title"], 60)
         if not title:
@@ -466,19 +502,22 @@ class HelpDashboard:
         config = self.plugin.config
         if self.plugin._closed or not callable(getattr(config, "save_config", None)):
             raise DashboardError("插件配置暂不可写，请重载后再试。", 503)
-        previous = config.get(HELP_KEY)
+        missing = object()
+        previous = {key: config.get(key, missing) for key in (HELP_KEY, "require_wake_prefix")}
+        require_prefix = draft.get("require_wake_prefix", data["draft"]["require_wake_prefix"])
         image_output = draft.get("image_output", data["draft"]["image_output"])
         try:
-            config.save_config({HELP_KEY: {
+            config.save_config({"require_wake_prefix": require_prefix, HELP_KEY: {
                 "published": True, "title": title, "provider_id": provider_id, "model_timeout_seconds": timeout,
                 "list_triggers": list_triggers, "help_triggers": help_triggers,
                 "descriptions": notes, "labels": names, "usage_notes": usage, "image_output": image_output,
             }})
         except Exception as exc:
-            if previous is None:
-                config.pop(HELP_KEY, None)
-            else:
-                config[HELP_KEY] = previous
+            for key, value in previous.items():
+                if value is missing:
+                    config.pop(key, None)
+                else:
+                    config[key] = value
             raise DashboardError("保存帮助配置失败。", 500) from exc
         self.plugin._apply_config()
         return await self.snapshot()

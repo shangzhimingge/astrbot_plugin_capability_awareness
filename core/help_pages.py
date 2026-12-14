@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import NamedTuple
 
 from .registry import Entry
-from .sanitizer import command_path, identifier, is_management, reviewed_text
+from .sanitizer import command_path, identifier, is_management, reviewed_text, usage_trigger
 
 HELP_KEY = "help_pages"
 TEXT_LIMIT = 240
@@ -87,12 +87,10 @@ def usage_notes(value):
             if len(line) > TEXT_LIMIT:
                 return None
             trigger, separator, detail = line.partition(" — ")
-            name = command_path(" ".join(trigger.removeprefix("/").split()))
+            name = usage_trigger(trigger)
             note = reviewed_text(detail, TEXT_LIMIT) if separator else ""
-            if not name or is_management(name) or (separator and (not note or is_management(note))):
+            if not name or (separator and (not note or is_management(note))):
                 return None
-            if trigger.startswith("/"):
-                name = "/" + name
             notes.append(f"{name} — {note}" if note else name)
         if notes:
             cleaned[source] = {"scope": scope, "text": "\n".join(dict.fromkeys(notes))}
@@ -112,6 +110,7 @@ def read_help(config):
     model_timeout = raw.get("model_timeout_seconds")
     return {
         "published": raw.get("published") is True,
+        "require_wake_prefix": not isinstance(config, Mapping) or config.get("require_wake_prefix") is not False,
         "image_output": raw.get("image_output", True) is True,
         "title": reviewed_text(raw.get("title"), 60) or DEFAULT_TITLE,
         "provider_id": raw.get("provider_id") if type(raw.get("provider_id")) is str else "",
@@ -180,6 +179,11 @@ def documented_name(titles, overview, source):
             if name := short_name(candidate, source):
                 return name
     for text in overview:
+        if re.match(r"^(?:当前|最新)?版本[：: ]", text):
+            continue
+        designed = re.match(r"为\s*AstrBot\s*设计的\s*([^()（）,，。]{1,16}?)插件", text, re.I)
+        if designed and (name := short_name(designed[1], source)):
+            return name
         lead = re.split(r"[。；！？，,]", text, maxsplit=1)[0].strip()
         if not _CJK.search(lead) or lead.startswith(("已登记", "已注册", "本仓库", "支持的", "安装")):
             continue
@@ -241,6 +245,51 @@ def trigger_match(message, draft):
         if help_trigger:
             return HelpMatch("help", arg, help_trigger)
         return None
+    return None
+
+
+def event_trigger(event, draft, config):
+    """Match a published trigger under the current session’s group wake policy."""
+    if not draft["published"]:
+        return None
+    current = event.get_message_str()
+    if type(current) is not str or len(current) > 512:
+        return None
+    current = current.strip()
+    consumed = event.get_extra("_consumed_wake_prefix")
+    prefixes = config.get("wake_prefix", ()) if isinstance(config, Mapping) else ()
+    prefix = ""
+    if type(consumed) is str and consumed.strip():
+        # AstrBot records the effective session prefix after stripping it.
+        prefix = consumed
+    else:
+        # 4.29: compare the original message with the pipeline's stripped text.
+        raw = getattr(getattr(event, "message_obj", None), "message_str", None)
+        raw = raw.strip() if type(raw) is str and raw.strip() else current
+        if isinstance(prefixes, (list, tuple)):
+            for word in sorted((p for p in prefixes if type(p) is str and p.strip()), key=len, reverse=True):
+                if raw.startswith(word):
+                    body = raw[len(word):].strip()
+                    if current in (raw, body):
+                        prefix, current = word, body
+                        break
+    if draft["require_wake_prefix"] and not prefix and event.get_group_id():
+        # Follow AstrBot's explicit wake signal (including @), not is_wake:
+        # other listeners can mark ordinary group messages as awake.
+        if getattr(event, "is_at_or_wake_command", False) is not True:
+            return None
+        # An empty global prefix marks *every* message as explicitly awake.
+        # In that case verify that the message really addressed this bot.
+        if isinstance(prefixes, (list, tuple)) and "" in prefixes:
+            bot = getattr(event, "get_self_id", lambda: None)()
+            parts = getattr(event, "get_messages", lambda: ())()
+            if not bot or not any(
+                str(getattr(part, "qq", "")) == str(bot) or str(getattr(part, "sender_id", "")) == str(bot)
+                for part in parts or ()
+            ):
+                return None
+    if match := trigger_match(current, draft):
+        return match, prefix
     return None
 
 
@@ -328,11 +377,14 @@ def page_text(heading, lines, page, hint):
     return result.text if isinstance(result, HelpPage) else result
 
 
-def help_page(groups, draft, match, description_limit=None, *, group_chat=False, image_mode=False):
+def help_page(groups, draft, match, description_limit=None, *, group_chat=False, image_mode=False, wake_prefix=""):
     kind, arg, trigger = match
     list_triggers, help_triggers = draft["list_triggers"], draft["help_triggers"]
     list_trigger = next((item for item in list_triggers if item.casefold() == trigger.casefold()), list_triggers[0])
     help_trigger = next((item for item in help_triggers if item.casefold() == trigger.casefold()), help_triggers[0])
+    shared = any(item.casefold() == list_trigger.casefold() for item in help_triggers)
+    list_trigger = wake_prefix + list_trigger
+    help_trigger = wake_prefix + help_trigger
     labels = draft.get("labels", {})
 
     def note(entry):
@@ -353,7 +405,6 @@ def help_page(groups, draft, match, description_limit=None, *, group_chat=False,
 
     if kind == "list":
         lines = [f"{i}. {group_name(group, labels)}" for i, group in enumerate(groups, 1)]
-        shared = any(item.casefold() == list_trigger.casefold() for item in help_triggers)
         page_hint = "第<页码>页" if shared else "<页码>"
         hint = f"查看帮助：{help_trigger} <编号或功能名>\n翻页：{list_trigger} {page_hint}"
         return page_content(draft["title"], lines, page_number(arg) or 1, hint, image_mode=image_mode, list_page=True)

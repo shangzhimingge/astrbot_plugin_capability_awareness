@@ -1,7 +1,7 @@
-import {createModelPicker} from "./model-picker.js?v=1.11.0";
+import {createModelPicker} from "./model-picker.js?v=1.12.0";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.11.0";
+const EDITOR_VERSION = "v1.12.0";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");
@@ -12,6 +12,7 @@ const provider = createModelPicker(() => {
 });
 const modelTimeout = get("help-model-timeout");
 const title = get("help-title");
+const requirePrefix = get("help-require-prefix");
 const imageOutput = get("help-image-output");
 const listTrigger = get("help-list-trigger");
 const pageTrigger = get("help-page-trigger");
@@ -25,7 +26,7 @@ const generate = get("help-generate");
 const generateLocal = get("help-generate-local");
 const generatePlugin = get("help-generate-plugin");
 const publish = get("help-publish");
-const fields = [modelTimeout, title, imageOutput, listTrigger, pageTrigger];
+const fields = [modelTimeout, title, imageOutput, requirePrefix, listTrigger, pageTrigger];
 const kindNames = {plugin: "简介", command: "聊天命令", command_group: "命令组", tool: "模型工具", manual: "补充能力"};
 const helpSections = [
   ["聊天命令", ["command", "command_group"]],
@@ -91,11 +92,13 @@ function renderPreview() {
   const groups = data.groups;
   const listWords = triggerWords(listTrigger);
   const helpWords = triggerWords(pageTrigger);
-  const listWord = listWords[0] || "功能列表";
-  const shared = helpWords.find(word => word.toLowerCase() === listWord.toLowerCase());
-  const helpWord = shared || helpWords[0] || "功能帮助";
+  const prefix = requirePrefix.checked ? "/" : "";
+  const trigger = listWords[0] || "功能列表";
+  const shared = helpWords.find(word => word.toLowerCase() === trigger.toLowerCase());
+  const listWord = prefix + trigger;
+  const helpWord = prefix + (shared || helpWords[0] || "功能帮助");
   const listPage = shared ? "第2页" : "2";
-  get("help-example").textContent = "聊天触发示例：" + listWord + "　｜　" + helpWord + " 1　｜　" + listWord + " " + listPage;
+  get("help-example").textContent = (prefix ? "群聊示例（假设前缀为 /）：" : "聊天触发示例：") + listWord + "　｜　" + helpWord + " 1　｜　" + listWord + " " + listPage;
   if (!groups.length) {
     get("help-preview").textContent = "当前公开目录为空。请先保存公开范围。";
     return;
@@ -158,20 +161,48 @@ function renderEditor() {
   const candidateList = get("help-listener-list");
   candidateList.replaceChildren(...(candidates || []).map(candidate => {
     const row = document.createElement("li");
-    row.textContent = [candidate.text, candidate.match, candidate.condition].filter(Boolean).join(" · ");
+    const details = document.createElement("div");
+    const variants = candidate.variants;
+    let picker;
+    if (variants?.length > 1) {
+      picker = document.createElement("select");
+      picker.setAttribute("aria-label", candidate.text + " 的前缀写法");
+      picker.replaceChildren(...variants.map(text => option(text, text)));
+      picker.disabled = busy;
+      details.append(picker);
+    } else {
+      const word = document.createElement("strong");
+      word.textContent = candidate.text;
+      details.append(word);
+    }
+    const hint = document.createElement("small");
+    hint.textContent = [candidate.match, candidate.description, candidate.condition].filter(Boolean).join(" · ");
+    details.append(hint);
+    row.append(details);
     const add = document.createElement("button");
     add.type = "button";
     add.textContent = "加入用法";
     add.disabled = busy;
     add.addEventListener("click", () => {
       const lines = usageText.value.split("\n").map(line => line.trim()).filter(Boolean);
-      if (lines.some(line => line.split(" — ", 1)[0] === candidate.text)) return;
-      if (candidate.scope === "group" || !lines.length) usageScope.value = candidate.scope;
+      const text = picker?.value || candidate.text;
+      if (lines.some(line => line.split(" — ", 1)[0] === text)) {
+        message("已加入该用法：" + text);
+        return;
+      }
       const caveat = candidate.match === "默认前缀示例" ? "实际前缀以插件设置为准。"
         : candidate.condition ? "可用性以本群设置为准。" : "";
       const note = [candidate.description, caveat].filter(Boolean).join(" ");
-      lines.push(candidate.text + (note ? " — " + note : ""));
-      usageText.value = lines.join("\n");
+      const line = text + (note ? " — " + note : "");
+      lines.push(line);
+      const next = lines.join("\n");
+      if (lines.length > 20 || Array.from(line).length > 240 || Array.from(next).length > 2400) {
+        message("补充用法最多 20 行，每行 240 字，合计 2400 字。请精简后再加入。", "error");
+        return;
+      }
+      if (candidate.scope === "group" || lines.length === 1) usageScope.value = candidate.scope;
+      usageText.value = next;
+      message("已加入用法草稿：" + text + "。请核对展示范围后再发布。", "success");
       updateUsage();
     });
     row.append(add);
@@ -218,7 +249,7 @@ function setBusy(active) {
     field.disabled = active;
   }
   displayName.disabled = active || !data?.groups.length;
-  for (const input of form.querySelectorAll("textarea, #help-listener-list button")) input.disabled = active;
+  for (const input of form.querySelectorAll("textarea, #help-listener-list button, #help-listener-list select")) input.disabled = active;
   provider.setDisabled(active);
   generate.disabled = active || !provider.available || !data?.groups.length;
   generateLocal.disabled = active || !data?.groups.length;
@@ -260,6 +291,7 @@ function applySnapshot(snapshot, {keepCandidates = false, keepEdits = false} = {
   if (!keepEdits) {
     modelTimeout.value = String(saved.model_timeout_seconds ?? 50);
     title.value = saved.title;
+    requirePrefix.checked = saved.require_wake_prefix !== false;
     imageOutput.checked = saved.image_output === true;
     listTrigger.value = saved.list_triggers.join("\n");
     pageTrigger.value = saved.help_triggers.join("\n");
@@ -453,6 +485,7 @@ form.addEventListener("submit", async event => {
       revision: data.revision,
       draft: {
         title: title.value, provider_id: provider.value, model_timeout_seconds: Number(modelTimeout.value),
+        require_wake_prefix: requirePrefix.checked,
         list_triggers: triggerWords(listTrigger), image_output: imageOutput.checked,
         help_triggers: triggerWords(pageTrigger), descriptions: notes, usage_notes: usageDraft,
         labels: Object.fromEntries(Object.entries(names).map(([source, name]) => [source, name.trim()])),
