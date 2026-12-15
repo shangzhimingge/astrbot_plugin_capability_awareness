@@ -1,9 +1,9 @@
-import {cancelCommandDrag, startCommandDrag} from "./command-drag.js?v=1.15.0";
-import {buildCommandView, commandId, commandKinds, displayCommand, moveItem, orderedGroups, previewCommand} from "./command-layout.js?v=1.15.0";
-import {createModelPicker} from "./model-picker.js?v=1.15.0";
+import {cancelCommandDrag, startCommandDrag} from "./command-drag.js?v=1.15.1";
+import {buildCommandView, commandId, commandKinds, displayCommand, moveItem, orderedGroups, previewCommand} from "./command-layout.js?v=1.15.1";
+import {createModelPicker} from "./model-picker.js?v=1.15.1";
 
 const bridge = window.AstrBotPluginView;
-const EDITOR_VERSION = "v1.15.0";
+const EDITOR_VERSION = "v1.15.1";
 const get = id => document.getElementById(id);
 const publicationTab = get("tab-publication");
 const helpTab = get("tab-help");

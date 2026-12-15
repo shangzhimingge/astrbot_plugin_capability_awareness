@@ -1,7 +1,7 @@
 name: astrbot_plugin_capability_awareness
 display_name: Bot 能力认知
 desc: 按需查询 AstrBot 当前会话的插件、工具、命令和后台能力，支持一键生成插件功能列表和指令帮助。
-version: v1.15.0
+version: v1.15.1
 author: shangzhimingge
 repo: https://github.com/shangzhimingge/astrbot_plugin_capability_awareness
 astrbot_version: ">=4.29.0"
